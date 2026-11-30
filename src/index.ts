@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.30";
+export const BEACON_SDK_VERSION = "0.7.0-beta.31";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4961,6 +4961,24 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const earlyBuffer = consumeEarlyLayoutShiftBuffer();
     let viewportResizeTimes = [...(earlyBuffer?.resizeTimes ?? [])];
     const earlyInteractionTimes = earlyBuffer?.interactionTimes ?? [];
+    // PerformanceObserver delivery can lag a visibility change. Classify by
+    // the entry's monotonic timestamp, never by callback-time visibility.
+    const visibilityHistory: Array<{
+      at: number;
+      state: DocumentVisibilityState;
+    }> = [{ at: performance.now(), state: document.visibilityState }];
+    const recordLayoutVisibility = (): void => {
+      visibilityHistory.push({
+        at: performance.now(),
+        state: document.visibilityState,
+      });
+      if (visibilityHistory.length > VIEWPORT_RESIZE_HISTORY_LIMIT)
+        visibilityHistory.shift();
+    };
+    document.addEventListener("visibilitychange", recordLayoutVisibility);
+    cleanups.push(() =>
+      document.removeEventListener("visibilitychange", recordLayoutVisibility),
+    );
     const recordViewportResize = (): void => {
       viewportResizeTimes.push(performance.now());
       if (viewportResizeTimes.length > VIEWPORT_RESIZE_HISTORY_LIMIT) {
@@ -5002,6 +5020,10 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         };
       };
       const processLayoutShift = (entry: CapturedLayoutShift): void => {
+        const entryVisibility = visibilityHistory.findLast(
+          (transition) => transition.at <= entry.startTime,
+        )?.state;
+        if (entryVisibility === "hidden") return;
         const firstContentfulPaint = performance.getEntriesByName(
           "first-contentful-paint",
         )[0]?.startTime;
@@ -5137,6 +5159,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             ),
             layoutShiftStartTimeMs: String(Math.round(entry.startTime)),
             shiftValue: String(entry.value),
+            layoutShiftVisibility: entryVisibility ?? "unknown",
             signal: BEACON_SIGNAL.DISRUPTIVE_LAYOUT_SHIFT,
             target: key,
             viewportDocumentHeight: String(entry.viewport.documentHeight),
