@@ -6,6 +6,19 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Retain wheel-event trust counts, starting scroll position and actual settling delay in scroll-jail diagnostics without changing detection thresholds.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.33"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Retain browser-standard source function names and character offsets for slow-interaction blocking scripts, preserving legacy fallback and URL privacy.",
 					"symbols": [
 						"createBeacon",

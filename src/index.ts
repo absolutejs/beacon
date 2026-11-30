@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.32";
+export const BEACON_SDK_VERSION = "0.7.0-beta.33";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -6104,6 +6104,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                 scroller: descriptor,
                 direction: scrollingDown ? "down" : "up",
                 wheelCount: confirmedBurst.length,
+                trustedWheelCount: confirmedBurst.filter(
+                  ({ event }) => event.isTrusted === true,
+                ).length,
+                untrustedWheelCount: confirmedBurst.filter(
+                  ({ event }) => event.isTrusted === false,
+                ).length,
+                settleDelayMs: Math.max(0, Date.now() - now),
+                startingScrollTop: startingPosition,
                 requestedPixels: pixelBurst ? requestedPixels : undefined,
                 deltaX: event.deltaX,
                 deltaY: event.deltaY,

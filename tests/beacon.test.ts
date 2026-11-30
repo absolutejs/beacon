@@ -3453,6 +3453,7 @@ describe("ambient watchdog signals", () => {
     const burst = () => {
       for (let index = 0; index < 8; index += 1) {
         const wheel = new Event("wheel", { bubbles: true, cancelable: true });
+        Object.defineProperty(wheel, "isTrusted", { value: false });
         Object.defineProperty(wheel, "deltaY", { value: 100 });
         Object.defineProperty(wheel, "ctrlKey", { value: false });
         document.body.dispatchEvent(wheel);
@@ -3474,6 +3475,10 @@ describe("ambient watchdog signals", () => {
     expect(signalsSent(sent, "scroll_jail")[0]?.extra?.scroll).toMatchObject({
       direction: "down",
       wheelCount: 8,
+      trustedWheelCount: 0,
+      untrustedWheelCount: 8,
+      settleDelayMs: expect.any(Number),
+      startingScrollTop: 0,
       scrollTop: 0,
       scrollHeight: 3000,
       clientHeight: VIEWPORT_H,
