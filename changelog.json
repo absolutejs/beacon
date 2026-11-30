@@ -7,7 +7,11 @@
 				{
 					"detail": "A server that closes a WebSocket with an application code (4000-4999) says why, and that close was dropped as a normal clean close, so a dev server restarting under every preview left no trace. It is now reported as socket_server_close with its code and reason (socketServerCloses: false turns it off). Abnormal closes were reported once per endpoint and code per page, hiding every repeat; each kind is now reported at most once a minute with closeCount, the number since its last report.",
 					"kind": "added",
-					"summary": "Sockets a server closes with a reason are reported, and repeated closes are counted"
+					"summary": "Sockets a server closes with a reason are reported, and repeated closes are counted",
+					"symbols": [
+						"BeaconSignals",
+						"BEACON_SIGNAL"
+					]
 				}
 			],
 			"date": "2026-11-30",
