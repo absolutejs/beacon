@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/beacon",
-  "version": "0.7.0-beta.29",
+  "version": "0.7.0-beta.30",
   "description": "Tiny, zero-dependency browser SDK for the AbsoluteJS observability stack. Captures uncaught errors + unhandled rejections, breadcrumbs (console/click/fetch/history), batches, and POSTs an envelope to @absolutejs/errors/ingest via sendBeacon/keepalive. ~2-5KB gz, no Effect in the browser; end-to-end type-safe via the shared erased envelope contract.",
   "repository": {
     "type": "git",
@@ -61,7 +61,7 @@
   "scripts": {
     "build": "rm -rf dist && bun build src/index.ts src/contracts.ts src/early.ts src/policy.ts src/outbox.ts src/manifest.ts --outdir dist --root ./src --sourcemap --target=browser --external @absolutejs/manifest --external '@absolutejs/manifest/*' --external @sinclair/typebox --external '@sinclair/typebox/*' --external web-vitals --external 'web-vitals/*' && tsc --project tsconfig.build.json && absolute-manifest emit",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "absolute typecheck",
     "format": "prettier --write \"./**/*.{ts,json,md}\"",
     "verify-package": "absolute-manifest verify-package",
     "check:package": "bun run format && bun run typecheck && bun run test && bun run verify-package && bun run build && bun run test:package && absolute-changelog check",
@@ -109,7 +109,8 @@
     "effect": "3.22.0",
     "prettier": "3.9.6",
     "typescript": "5.9.3",
-    "web-vitals": "6.0.0"
+    "web-vitals": "6.0.0",
+    "@absolutejs/absolute": "0.20.0-beta.434"
   },
   "peerDependencies": {
     "web-vitals": ">=4"

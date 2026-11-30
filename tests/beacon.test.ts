@@ -5764,16 +5764,40 @@ describe("ambient watchdog signals", () => {
       },
     });
     for (let index = 0; index < 4; index += 1) {
-      const socket = new window.WebSocket("wss://app.test/sync/ws");
+      const socket = new window.WebSocket(
+        "wss://app.test/sync/ws?token=private-socket-token",
+      );
+      if (index % 2 === 0) socket.dispatchEvent(new Event("open"));
       (socket as unknown as FakeWebSocket).serverClose();
     }
     await beacon.flush();
     const events = signalsSent(sent, "socket_flapping");
     expect(events).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("private-socket-token");
     expect(events[0]?.tags?.endpoint).toBe("/sync/ws");
     const closeSamples = events[0]?.extra?.closeSamples as
-      Array<{ ageMs: number; code: number; wasClean: boolean }> | undefined;
+      | Array<{
+          ageMs: number;
+          code: number;
+          connectionAgeMs: number;
+          connectionId: number;
+          opened: boolean;
+          wasClean: boolean;
+        }>
+      | undefined;
     expect(closeSamples).toHaveLength(4);
+    expect(closeSamples?.map((sample) => sample.connectionId)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(closeSamples?.map((sample) => sample.opened)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(closeSamples?.every((sample) => sample.connectionAgeMs >= 0)).toBe(
+      true,
+    );
     expect(
       closeSamples?.every(
         (sample) =>
@@ -5830,7 +5854,11 @@ describe("ambient watchdog signals", () => {
     for (let index = 0; index < 3; index += 1) {
       const socket = new window.WebSocket("wss://app.test/hmr");
       socket.dispatchEvent(
-        new CloseEvent("close", { code: 4001, reason: "dev server closed (1001)", wasClean: true }),
+        new CloseEvent("close", {
+          code: 4001,
+          reason: "dev server closed (1001)",
+          wasClean: true,
+        }),
       );
     }
     await beacon.flush();
@@ -5861,7 +5889,9 @@ describe("ambient watchdog signals", () => {
     Date.now = () => now;
     window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     try {
-      const { beacon, sent } = makeWatchdogBeacon({ signals: { socketFlapping: false } });
+      const { beacon, sent } = makeWatchdogBeacon({
+        signals: { socketFlapping: false },
+      });
       const drop = () =>
         new window.WebSocket("wss://app.test/presence").dispatchEvent(
           new CloseEvent("close", { code: 1006, wasClean: false }),

@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.29";
+export const BEACON_SDK_VERSION = "0.7.0-beta.30";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -6832,18 +6832,32 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const OriginalWebSocket = window.WebSocket;
     const closesByUrl = new Map<
       string,
-      Array<{ at: number; code: number | null; wasClean: boolean | null }>
+      Array<{
+        at: number;
+        code: number | null;
+        connectionAgeMs: number;
+        connectionId: number;
+        opened: boolean;
+        wasClean: boolean | null;
+      }>
     >();
+    let connectionSequence = 0;
     const reportedSockets = new Set<string>();
     /* Each kind of close (endpoint and code) is reported at most once a
      * minute, with how many happened since its last report: once per page
      * hid every repeat, and a preview dropping every few minutes looked like
      * one drop. */
-    const closeReports = new Map<string, { count: number; reportedAt: number }>();
+    const closeReports = new Map<
+      string,
+      { count: number; reportedAt: number }
+    >();
     const CLOSE_REPORT_WINDOW_MS = 60_000;
     const takeCloseReport = (key: string) => {
       const now = Date.now();
-      const entry = closeReports.get(key) ?? { count: 0, reportedAt: Number.NEGATIVE_INFINITY };
+      const entry = closeReports.get(key) ?? {
+        count: 0,
+        reportedAt: Number.NEGATIVE_INFINITY,
+      };
       entry.count += 1;
       closeReports.set(key, entry);
       if (now - entry.reportedAt < CLOSE_REPORT_WINDOW_MS) return null;
@@ -6868,6 +6882,16 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const wrappedWebSocket = new Proxy(OriginalWebSocket, {
       construct(target, args: unknown[]): object {
         const socket = Reflect.construct(target, args) as unknown as WebSocket;
+        const connectionId = ++connectionSequence;
+        const createdAt = Date.now();
+        let opened = false;
+        socket.addEventListener(
+          "open",
+          () => {
+            opened = true;
+          },
+          { once: true },
+        );
         const socketUrl = String(args[0]);
         const label = shortUrl(socketUrl);
         const socketLifecycleGeneration = pageLifecycleGeneration;
@@ -6944,6 +6968,9 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           );
           closes.push({
             at: now,
+            connectionAgeMs: Math.max(0, now - createdAt),
+            connectionId,
+            opened,
             code:
               typeof CloseEvent !== "undefined" && event instanceof CloseEvent
                 ? event.code
@@ -6974,6 +7001,9 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
               closeSamples: closes.map((close) => ({
                 ageMs: now - close.at,
                 code: close.code,
+                connectionAgeMs: close.connectionAgeMs,
+                connectionId: close.connectionId,
+                opened: close.opened,
                 wasClean: close.wasClean,
               })),
             },
