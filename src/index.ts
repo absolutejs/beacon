@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.27";
+export const BEACON_SDK_VERSION = "0.7.0-beta.28";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -7103,30 +7103,53 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         "TypeError",
       ]);
       const reportServiceWorkerFailure = (
-        endpointLabel: string,
+        scriptUrl: string,
         failureKind: "installation" | "messageerror" | "registration",
         error?: Error,
+        workerState?: {
+          previousState: string;
+          state: string;
+          hasActiveWorker: boolean;
+          hasWaitingWorker: boolean;
+        },
       ): void => {
-        const key = `${endpointLabel}|${failureKind}`;
+        const endpointLabel = shortUrl(scriptUrl);
+        let endpointOrigin: string | undefined;
+        try {
+          if (scriptUrl !== "service-worker")
+            endpointOrigin = new URL(scriptUrl, location.href).origin;
+        } catch {
+          /* Invalid platform URLs must not break the observer. */
+        }
+        const key = `${endpointOrigin ?? "unknown"}|${endpointLabel}|${failureKind}`;
         if (reportedServiceWorkerFailures.has(key)) return;
         reportedServiceWorkerFailures.add(key);
         emitSignal(
           `Service worker failure — ${endpointLabel} failed during ${failureKind} — ${shortUrl(location.href)}`,
           {
             endpoint: endpointLabel,
+            ...(endpointOrigin === undefined ? {} : { endpointOrigin }),
+            pageOrigin: location.origin,
             failureKind,
             signal: BEACON_SIGNAL.SERVICE_WORKER_FAILURE,
           },
           undefined,
-          error === undefined
-            ? undefined
-            : {
-                serviceWorkerError: {
-                  message: error.message,
-                  name: error.name,
-                  ...(error.stack === undefined ? {} : { stack: error.stack }),
-                },
-              },
+          {
+            ...(workerState === undefined
+              ? {}
+              : { serviceWorkerState: workerState }),
+            ...(error === undefined
+              ? {}
+              : {
+                  serviceWorkerError: {
+                    message: error.message,
+                    name: error.name,
+                    ...(error.stack === undefined
+                      ? {}
+                      : { stack: error.stack }),
+                  },
+                }),
+          },
         );
       };
       const watchInstallingWorker = (
@@ -7139,7 +7162,10 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         // a different worker in progress. Only a failed install is a failure.
         let settled =
           worker.state === "installed" || worker.state === "activated";
+        let previousState = worker.state;
         const onStateChange = (): void => {
+          const fromState = previousState;
+          previousState = worker.state;
           if (worker.state === "installed" || worker.state === "activated")
             settled = true;
           if (worker.state !== "redundant" || settled) return;
@@ -7151,8 +7177,15 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           )
             return;
           reportServiceWorkerFailure(
-            shortUrl(worker.scriptURL),
+            worker.scriptURL,
             "installation",
+            undefined,
+            {
+              previousState: fromState,
+              state: worker.state,
+              hasActiveWorker: Boolean(registration?.active),
+              hasWaitingWorker: Boolean(registration?.waiting),
+            },
           );
         };
         worker.addEventListener("statechange", onStateChange);
@@ -7190,7 +7223,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         scriptURL,
         registrationOptions,
       ) {
-        const endpointLabel = shortUrl(String(scriptURL));
+        const rawScriptUrl = String(scriptURL);
+        let endpointLabel = shortUrl(rawScriptUrl);
+        try {
+          endpointLabel =
+            new URL(rawScriptUrl, location.href).origin + endpointLabel;
+        } catch {
+          /* Keep a bounded path for an invalid URL. */
+        }
         try {
           const registration = await originalRegister.call(
             this,
@@ -7234,7 +7274,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                 timeout: setTimeout(() => {
                   pendingRegistrationFailures.delete(endpointLabel);
                   reportServiceWorkerFailure(
-                    endpointLabel,
+                    rawScriptUrl,
                     "registration",
                     pending.error,
                   );
@@ -7244,7 +7284,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             }
           } else {
             reportServiceWorkerFailure(
-              endpointLabel,
+              rawScriptUrl,
               "registration",
               registrationError,
             );

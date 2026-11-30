@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Retain page and script origins plus installation state transitions for service-worker failures. Keep same-path failures from different origins distinct within the observer without retaining URL query values or changing existing issue messages.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.28"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Describe removed-control focus loss without claiming dialog closure; retain bounded dialog visibility, focus destination and recovery timing evidence, honor focusLoss opt-out, and cancel pending checks on close. Existing issue grouping and detected warnings are preserved.",
 					"symbols": [
 						"createBeacon",

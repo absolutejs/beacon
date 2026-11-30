@@ -6122,14 +6122,26 @@ describe("ambient watchdog signals", () => {
     });
     try {
       const { beacon, sent } = makeWatchdogBeacon();
-      await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      await navigator.serviceWorker
+        .register("https://app.test/sw.js?secret=private-token")
+        .catch(() => undefined);
       await beacon.flush();
       const events = signalsSent(sent, "service_worker_failure");
       expect(events).toHaveLength(1);
       expect(events[0]?.tags).toMatchObject({
         endpoint: "/sw.js",
         failureKind: "registration",
+        endpointOrigin: "https://app.test",
+        pageOrigin: location.origin,
       });
+      await navigator.serviceWorker
+        .register("https://other.test/sw.js")
+        .catch(() => undefined);
+      await beacon.flush();
+      const allEvents = signalsSent(sent, "service_worker_failure");
+      expect(allEvents).toHaveLength(2);
+      expect(allEvents[1]?.tags?.endpointOrigin).toBe("https://other.test");
+      expect(JSON.stringify(allEvents)).not.toContain("private-token");
       await beacon.close();
       expect(navigator.serviceWorker.register).toBe(originalRegister);
     } finally {
@@ -6343,6 +6355,13 @@ describe("ambient watchdog signals", () => {
       expect(events[0]?.tags).toMatchObject({
         endpoint: "/sw.js",
         failureKind: "installation",
+        endpointOrigin: "https://app.test",
+      });
+      expect(events[0]?.extra?.serviceWorkerState).toEqual({
+        previousState: "installing",
+        state: "redundant",
+        hasActiveWorker: false,
+        hasWaitingWorker: false,
       });
       await beacon.close();
     } finally {
