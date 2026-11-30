@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.26";
+export const BEACON_SDK_VERSION = "0.7.0-beta.27";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -6280,8 +6280,10 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       const modalTimers = new Set<ReturnType<typeof setTimeout>>();
       const modalVisibility = new WeakMap<Element, boolean>();
       const knownModals = new Set<Element>();
-      const isRenderedModal = (modal: Element): boolean => {
-        if (!modal.isConnected || !modal.matches(MODAL_SELECTOR)) return false;
+      const isRenderedDialog = (modal: Element): boolean => {
+        if (!modal.isConnected) return false;
+        if (modal.localName === "dialog" && !modal.hasAttribute("open"))
+          return false;
         let current: Element | null = modal;
         while (current !== null) {
           if (
@@ -6304,6 +6306,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         }
         return true;
       };
+      const isRenderedModal = (modal: Element): boolean =>
+        modal.matches(MODAL_SELECTOR) && isRenderedDialog(modal);
       const reportModalEscape = (
         modal: Element,
         active: Element | null,
@@ -6385,32 +6389,71 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         }
       };
       const onFocusOut = (event: FocusEvent): void => {
+        if (signals.focusLoss === false) return;
         const target = event.target;
         if (!(target instanceof Element)) return;
         const dialog = target.closest(DIALOG_SELECTOR);
         if (dialog === null) return;
+        const startedAt = performance.now();
         const dialogDescriptor = describeElement(dialog);
+        const descriptor = describeElement(target);
         const focusEventTrusted = event.isTrusted === true;
-        setTimeout(() => {
-          const active = document.activeElement;
-          const focusDropped = active === null || active === document.body;
-          if (!focusDropped || target.isConnected) return;
-          const descriptor = describeElement(target);
+        const snapshot = () => ({
+          elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          targetConnected: target.isConnected,
+          dialogConnected: dialog.isConnected,
+          dialogRendered: isRenderedDialog(dialog),
+          activeTag: document.activeElement?.localName ?? null,
+          bodyFocused:
+            document.activeElement === null ||
+            document.activeElement === document.body,
+          dialogOwnsFocus: dialog.contains(document.activeElement),
+        });
+        const atFocusOut = snapshot();
+        // isTrusted describes browser dispatch, not whether a person caused it:
+        // programmatic focus()/blur() also produce trusted browser events.
+        const relatedTargetTag =
+          event.relatedTarget instanceof Element
+            ? event.relatedTarget.localName
+            : null;
+        const timer = setTimeout(() => {
+          modalTimers.delete(timer);
+          const atDetection = snapshot();
+          if (!atDetection.bodyFocused || atDetection.targetConnected) return;
           if (reportedFocusLoss.has(descriptor)) return;
           reportedFocusLoss.add(descriptor);
-          emitSignal(
-            `Focus lost — a dialog closed and dropped keyboard focus on body — ${shortUrl(location.href)}`,
-            {
-              dialog: dialogDescriptor,
-              focusEventTrusted: String(focusEventTrusted),
-              lastFocused: descriptor,
-              signal: BEACON_SIGNAL.FOCUS_LOST,
-              ...(navigator.webdriver === true
-                ? { automation: "webdriver" }
-                : {}),
-            },
-          );
+          // Observe recovery without suppressing the loss already detected.
+          // Keep this bounded and cancellable when the SDK closes.
+          const observation = setTimeout(() => {
+            modalTimers.delete(observation);
+            const afterObservation = snapshot();
+            emitSignal(
+              `Focus lost — a focused dialog control was removed and keyboard focus fell to body — ${shortUrl(location.href)}`,
+              {
+                dialog: dialogDescriptor,
+                focusEventTrusted: String(focusEventTrusted),
+                lastFocused: descriptor,
+                signal: BEACON_SIGNAL.FOCUS_LOST,
+                ...(navigator.webdriver === true
+                  ? { automation: "webdriver" }
+                  : {}),
+              },
+              undefined,
+              {
+                focusLoss: {
+                  atFocusOut,
+                  atDetection,
+                  afterObservation,
+                  relatedTargetTag,
+                  focusRecovered: !afterObservation.bodyFocused,
+                  observationMs: MODAL_FOCUS_SETTLE_MS,
+                },
+              },
+            );
+          }, MODAL_FOCUS_SETTLE_MS);
+          modalTimers.add(observation);
         }, 0);
+        modalTimers.add(timer);
       };
       document.addEventListener("focusin", onFocusIn, true);
       document.addEventListener("focusout", onFocusOut, true);

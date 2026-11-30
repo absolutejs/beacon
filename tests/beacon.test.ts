@@ -3724,7 +3724,7 @@ describe("ambient watchdog signals", () => {
     closeButton.focus();
     closeButton.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     dialog.remove();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 150));
     await beacon.flush();
     const events = signalsSent(sent, "focus_lost");
     expect(events).toHaveLength(1);
@@ -3735,6 +3735,112 @@ describe("ambient watchdog signals", () => {
       lastFocused: "button",
     });
   });
+
+  test.each(["removed", "open", "hidden"])(
+    "records the actual %s dialog state after control removal",
+    async (state) => {
+      const { beacon, sent } = makeWatchdogBeacon();
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      const button = document.createElement("button");
+      dialog.append(button);
+      document.body.append(dialog);
+      button.focus();
+      button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      button.remove();
+      if (state === "removed") dialog.remove();
+      if (state === "hidden") dialog.hidden = true;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await beacon.flush();
+      const events = signalsSent(sent, "focus_lost");
+      expect(events).toHaveLength(1);
+      expect(events[0]?.message).toContain(
+        "focused dialog control was removed",
+      );
+      expect(events[0]?.extra?.focusLoss).toMatchObject({
+        atFocusOut: { dialogConnected: true, dialogRendered: true },
+        atDetection: {
+          dialogConnected: state !== "removed",
+          dialogRendered: state === "open",
+          targetConnected: false,
+          bodyFocused: true,
+        },
+        afterObservation: { bodyFocused: true },
+        focusRecovered: false,
+      });
+      dialog.remove();
+    },
+  );
+
+  test("records delayed restoration without discarding detected focus loss", async () => {
+    const { beacon, sent } = makeWatchdogBeacon();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    const button = document.createElement("button");
+    const destination = document.createElement("main");
+    destination.tabIndex = -1;
+    dialog.append(button);
+    document.body.append(dialog, destination);
+    button.focus();
+    button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    dialog.remove();
+    setTimeout(() => destination.focus(), 30);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await beacon.flush();
+    const events = signalsSent(sent, "focus_lost");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra?.focusLoss).toMatchObject({
+      atDetection: { bodyFocused: true },
+      afterObservation: { bodyFocused: false, activeTag: "main" },
+      focusRecovered: true,
+    });
+    destination.remove();
+  });
+
+  test.each(["synchronous", "microtask"])(
+    "allows %s restoration before loss detection",
+    async (timing) => {
+      const { beacon, sent } = makeWatchdogBeacon();
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      const button = document.createElement("button");
+      const destination = document.createElement("button");
+      dialog.append(button);
+      document.body.append(dialog, destination);
+      button.focus();
+      button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      dialog.remove();
+      if (timing === "microtask") queueMicrotask(() => destination.focus());
+      else destination.focus();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await beacon.flush();
+      expect(signalsSent(sent, "focus_lost")).toHaveLength(0);
+      destination.remove();
+    },
+  );
+
+  test.each(["disabled", "close-before-detection", "close-during-observation"])(
+    "does not emit focus loss when %s",
+    async (mode) => {
+      const { beacon, sent } = makeWatchdogBeacon({
+        signals: { focusLoss: mode !== "disabled", modalFocusEscape: true },
+      });
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      const button = document.createElement("button");
+      dialog.append(button);
+      document.body.append(dialog);
+      button.focus();
+      button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      dialog.remove();
+      if (mode === "close-during-observation")
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (mode !== "disabled") await beacon.close();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await beacon.flush();
+      expect(signalsSent(sent, "focus_lost")).toHaveLength(0);
+    },
+  );
 
   test("groups focus loss by dialog instead of the removed control", async () => {
     const captureFocusLoss = async (buttonClass: string) => {
@@ -3749,7 +3855,7 @@ describe("ambient watchdog signals", () => {
       button.focus();
       button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
       dialog.remove();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setTimeout(resolve, 150));
       await beacon.flush();
 
       return signalsSent(sent, "focus_lost")[0];
@@ -3772,7 +3878,7 @@ describe("ambient watchdog signals", () => {
     closeButton.focus();
     dialog.remove();
     pageButton.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 150));
     await beacon.flush();
     expect(signalsSent(sent, "focus_lost")).toHaveLength(0);
     pageButton.remove();

@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Describe removed-control focus loss without claiming dialog closure; retain bounded dialog visibility, focus destination and recovery timing evidence, honor focusLoss opt-out, and cancel pending checks on close. Existing issue grouping and detected warnings are preserved.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.27"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Keep rejected background telemetry sends out of application error handlers during normal use and page teardown. Explicit flush and close calls still expose delivery failures to their callers.",
 					"symbols": [
 						"createBeacon",

@@ -410,3 +410,23 @@ before Beacon initialized or prove that a high paint value meant a blank page.
 No page content, user identifiers, extra request, or polling timer is added.
 Hosts using strict attribution schemas must allow the optional `pageLifecycle`
 object to retain this context. `close()` removes its listeners.
+
+### Focus-loss diagnostics
+
+The `focus_lost` watchdog observes a disconnected dialog control and keyboard focus
+on the document body after a zero-delay check. It does not prove that the dialog
+closed. `extra.focusLoss` records content-free snapshots at focusout, detection,
+and after a bounded 100 ms observation: dialog connectivity/rendered state, control
+connectivity, active element tag, dialog focus ownership, and elapsed time.
+`focusRecovered` records whether focus returned by the final snapshot; recovery
+does not discard an already detected warning. Synchronous or microtask restoration
+before detection does not produce a warning. Later restoration is not observed.
+`focusEventTrusted` describes browser dispatch, not human intent: calling
+`focus()` or `blur()` programmatically can produce trusted events.
+
+The signal retains its dialog-based grouping across the wording change.
+`signals.focusLoss: false` disables it independently of modal escape detection,
+and closing the SDK cancels pending observations. Rendered state checks DOM
+connectivity, native dialog open state, hidden/inert attributes, and computed
+visibility on the element and its ancestors; it does not establish viewport
+intersection or lack of occlusion.
