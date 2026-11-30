@@ -10,7 +10,8 @@
 					"summary": "Sockets a server closes with a reason are reported, and repeated closes are counted",
 					"symbols": [
 						"BeaconSignals",
-						"BEACON_SIGNAL"
+						"BEACON_SIGNAL",
+						"BEACON_SDK_VERSION"
 					]
 				}
 			],
