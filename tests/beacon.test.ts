@@ -5815,6 +5815,73 @@ describe("ambient watchdog signals", () => {
     window.WebSocket = original;
   });
 
+  test("reports a server closing a socket with an application code, with its reason, counted", async () => {
+    class FakeWebSocket extends EventTarget {
+      url: string;
+      constructor(url: string | URL) {
+        super();
+        this.url = String(url);
+      }
+      close(): void {}
+    }
+    const original = window.WebSocket;
+    window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    const { beacon, sent } = makeWatchdogBeacon();
+    for (let index = 0; index < 3; index += 1) {
+      const socket = new window.WebSocket("wss://app.test/hmr");
+      socket.dispatchEvent(
+        new CloseEvent("close", { code: 4001, reason: "dev server closed (1001)", wasClean: true }),
+      );
+    }
+    await beacon.flush();
+    const events = signalsSent(sent, "socket_server_close");
+    // The first is reported; the rest in the same minute are counted toward the next.
+    expect(events).toHaveLength(1);
+    expect(events[0]?.tags?.closeCode).toBe("4001");
+    expect(events[0]?.tags?.closeReason).toBe("dev server closed (1001)");
+    expect(events[0]?.tags?.endpoint).toBe("/hmr");
+    // A normal clean close is still not reported.
+    expect(signalsSent(sent, "socket_abnormal_close")).toHaveLength(0);
+    await beacon.close();
+    window.WebSocket = original;
+  });
+
+  test("an abnormal close that repeats is reported again after a minute, with how many happened", async () => {
+    class FakeWebSocket extends EventTarget {
+      url: string;
+      constructor(url: string | URL) {
+        super();
+        this.url = String(url);
+      }
+      close(): void {}
+    }
+    const original = window.WebSocket;
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    try {
+      const { beacon, sent } = makeWatchdogBeacon({ signals: { socketFlapping: false } });
+      const drop = () =>
+        new window.WebSocket("wss://app.test/presence").dispatchEvent(
+          new CloseEvent("close", { code: 1006, wasClean: false }),
+        );
+      drop();
+      drop();
+      drop();
+      now += 61_000;
+      drop();
+      await beacon.flush();
+      const events = signalsSent(sent, "socket_abnormal_close");
+      expect(events).toHaveLength(2);
+      expect(events.map((event) => event.tags?.closeCount)).toEqual(["1", "3"]);
+      await beacon.close();
+    } finally {
+      Date.now = realNow;
+      window.WebSocket = original;
+    }
+  });
+
   test("suppresses ambient watchdog signals in automated browsers", async () => {
     class FakeWebSocket extends EventTarget {
       url: string;

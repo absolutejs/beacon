@@ -326,6 +326,9 @@ export type BeaconSignals = {
   /** Abnormal WebSocket closes (`wasClean: false` or non-normal codes).
    *  Default true. */
   socketAbnormalCloses?: boolean;
+  /** Report a server closing a socket with an application code (4000-4999),
+   *  which says why it closed. On by default. */
+  socketServerCloses?: boolean;
   /** Endpoints whose client explicitly owns reconnect/resume. An isolated
    *  abnormal close is suppressed for matching URLs, while every close still
    *  counts toward socket-flapping detection. String patterns are URL/path
@@ -6832,7 +6835,30 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       Array<{ at: number; code: number | null; wasClean: boolean | null }>
     >();
     const reportedSockets = new Set<string>();
-    const reportedAbnormalCloses = new Set<string>();
+    /* Each kind of close (endpoint and code) is reported at most once a
+     * minute, with how many happened since its last report: once per page
+     * hid every repeat, and a preview dropping every few minutes looked like
+     * one drop. */
+    const closeReports = new Map<string, { count: number; reportedAt: number }>();
+    const CLOSE_REPORT_WINDOW_MS = 60_000;
+    const takeCloseReport = (key: string) => {
+      const now = Date.now();
+      const entry = closeReports.get(key) ?? { count: 0, reportedAt: Number.NEGATIVE_INFINITY };
+      entry.count += 1;
+      closeReports.set(key, entry);
+      if (now - entry.reportedAt < CLOSE_REPORT_WINDOW_MS) return null;
+      const count = entry.count;
+      entry.count = 0;
+      entry.reportedAt = now;
+
+      return count;
+    };
+    /* A server that closes with an application code (4000-4999) says why;
+     * that close is the server's, not the network's, and worth knowing: a
+     * dev server restart closed every preview's socket cleanly, which was
+     * dropped as normal and left no trace (2026-11-28). */
+    const APPLICATION_CLOSE_MIN = 4000;
+    const APPLICATION_CLOSE_MAX = 4999;
     const recoverableSocket = (url: string): boolean =>
       (signals.recoverableSockets ?? []).some((pattern) =>
         typeof pattern === "string"
@@ -6865,6 +6891,27 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
               event.code === 1000 ||
               event.code === 1001 ||
               event.code === 1012);
+          if (
+            expectedServerClose &&
+            event instanceof CloseEvent &&
+            event.code >= APPLICATION_CLOSE_MIN &&
+            event.code <= APPLICATION_CLOSE_MAX &&
+            signals.socketServerCloses !== false
+          ) {
+            const count = takeCloseReport(`server|${label}|${event.code}`);
+            if (count !== null)
+              emitSignal(
+                `Socket closed by its server — ${label}: ${event.reason || event.code} — ${shortUrl(location.href)}`,
+                {
+                  closeCode: String(event.code),
+                  closeCount: String(count),
+                  closeReason: event.reason.slice(0, 120),
+                  endpoint: label,
+                  signal: BEACON_SIGNAL.SOCKET_SERVER_CLOSE,
+                  wasClean: String(event.wasClean),
+                },
+              );
+          }
           // Clean closes and service restarts are normal lifecycle events, not
           // reconnect flapping. A real transport failure (for example 1006)
           // remains eligible for both abnormal-close and flap detection.
@@ -6876,13 +6923,13 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             !event.wasClean &&
             !recoverableSocket(socketUrl)
           ) {
-            const abnormalKey = `${label}|${event.code}`;
-            if (!reportedAbnormalCloses.has(abnormalKey)) {
-              reportedAbnormalCloses.add(abnormalKey);
+            const count = takeCloseReport(`abnormal|${label}|${event.code}`);
+            if (count !== null) {
               emitSignal(
                 `Abnormal socket close — ${label} closed unexpectedly — ${shortUrl(location.href)}`,
                 {
                   closeCode: String(event.code),
+                  closeCount: String(count),
                   endpoint: label,
                   signal: BEACON_SIGNAL.SOCKET_ABNORMAL_CLOSE,
                   wasClean: String(event.wasClean),

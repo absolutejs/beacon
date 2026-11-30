@@ -43,6 +43,7 @@ export const BEACON_SIGNAL = {
   SLOW_INTERACTION: "slow_interaction",
   SOCKET_ABNORMAL_CLOSE: "socket_abnormal_close",
   SOCKET_FLAPPING: "socket_flapping",
+  SOCKET_SERVER_CLOSE: "socket_server_close",
   SSE_FLAPPING: "sse_flapping",
   STALE_RELEASE: "stale_release",
   STALLED_STREAM: "stalled_stream",
