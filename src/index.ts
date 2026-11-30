@@ -37,7 +37,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.31";
+export const BEACON_SDK_VERSION = "0.7.0-beta.32";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -5263,6 +5263,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       scripts?: Array<{
         duration?: number;
         functionName?: string;
+        sourceFunctionName?: string;
+        sourceCharPosition?: number;
         invoker?: string;
         sourceURL?: string;
       }>;
@@ -5431,9 +5433,18 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
               durationMs: String(Math.round(entry.duration)),
               eventType: entry.name,
               interactionId: String(entry.interactionId),
-              ...(script?.functionName === undefined
+              ...(script?.sourceFunctionName === undefined &&
+              script?.functionName === undefined
                 ? {}
-                : { scriptFunction: script.functionName }),
+                : {
+                    scriptFunction:
+                      script.sourceFunctionName ?? script.functionName ?? "",
+                  }),
+              ...(script?.sourceCharPosition === undefined
+                ? {}
+                : {
+                    scriptSourceCharPosition: String(script.sourceCharPosition),
+                  }),
               ...(script?.invoker === undefined
                 ? {}
                 : { scriptInvoker: script.invoker }),

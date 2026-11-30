@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Retain browser-standard source function names and character offsets for slow-interaction blocking scripts, preserving legacy fallback and URL privacy.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.32"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Exclude layout shifts observed during hidden visibility intervals using entry-time history, preserve delayed visible and unknown buffered shifts, and report visibility attribution.",
 					"symbols": [
 						"createBeacon",

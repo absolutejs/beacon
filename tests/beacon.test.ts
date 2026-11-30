@@ -4355,7 +4355,9 @@ describe("ambient watchdog signals", () => {
                   scripts: [
                     {
                       duration: 220,
-                      functionName: "saveDeal",
+                      functionName: "legacyFallback",
+                      sourceFunctionName: "saveDeal",
+                      sourceCharPosition: 842,
                       invoker: "BUTTON.onclick",
                       sourceURL:
                         "https://app.example/assets/deal.js?token=secret",
@@ -4427,6 +4429,7 @@ describe("ambient watchdog signals", () => {
         scriptFunction: "saveDeal",
         scriptInvoker: "BUTTON.onclick",
         scriptSource: "/assets/deal.js",
+        scriptSourceCharPosition: "842",
         target: "button[save-deal]",
       });
       expect(events[1]?.groupingKey).toBe(events[0]?.groupingKey);
