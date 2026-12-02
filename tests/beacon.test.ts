@@ -2144,6 +2144,171 @@ describe("auto-instrumentation", () => {
     globalThis.fetch = originalFetch;
   });
 
+  test("opt-in request correlation survives response-less failures without altering cross-origin requests", async () => {
+    const originalHref = location.href;
+    location.href = "https://app.test/current";
+    const originalFetch = globalThis.fetch;
+    const requests: {
+      url: string;
+      headers: Headers;
+      signal?: AbortSignal | null;
+      body?: BodyInit | null;
+    }[] = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      requests.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        signal: init?.signal,
+        body: init?.body,
+      });
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    const sent: BeaconEnvelope[] = [];
+    const beacon = track(
+      createBeacon({
+        project: "web",
+        instrument: { ...ALL_OFF, fetch: true, requestCorrelation: true },
+        signals: { failedRequests: true },
+        transport: ({ body }) => {
+          sent.push(JSON.parse(body));
+        },
+      }),
+    );
+    try {
+      const headers = new Headers({ "x-original": "retained" });
+      const controller = new AbortController();
+      await fetch("/version", {
+        headers,
+        signal: controller.signal,
+        body: "body",
+        method: "POST",
+      }).catch(() => undefined);
+      await fetch("/version").catch(() => undefined);
+      await fetch("https://third-party.test/version").catch(() => undefined);
+      await fetch("/opaque", { mode: "no-cors" }).catch(() => undefined);
+      await beacon.flush();
+      const id = requests[0]?.headers.get("x-beacon-request-id");
+      expect(id).toMatch(/^[a-f0-9]{32}$/);
+      expect(requests[1]?.headers.get("x-beacon-request-id")).not.toBe(id);
+      expect(requests[2]?.headers.has("x-beacon-request-id")).toBe(false);
+      expect(requests[3]?.headers.has("x-beacon-request-id")).toBe(false);
+      expect(headers.has("x-beacon-request-id")).toBe(false);
+      expect(requests[0]?.headers.get("x-original")).toBe("retained");
+      expect(requests[0]?.signal).toBe(controller.signal);
+      expect(requests[0]?.body).toBe("body");
+      const failures = sent
+        .flatMap((envelope) => envelope.events)
+        .flatMap(
+          (event) =>
+            (event.extra?.networkFailures as BeaconNetworkFailure[]) ?? [],
+        );
+      expect(failures[0]).toMatchObject({ requestAttemptId: id });
+    } finally {
+      await beacon.close();
+      globalThis.fetch = originalFetch;
+      location.href = originalHref;
+    }
+  });
+
+  test("correlation preserves Request headers and opt-out behavior", async () => {
+    const originalHref = location.href;
+    location.href = "https://app.test/";
+    const originalFetch = globalThis.fetch;
+    const observed: Headers[] = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      observed.push(
+        new Headers(
+          init?.headers ??
+            (input instanceof Request ? input.headers : undefined),
+        ),
+      );
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+    const first = make({ instrument: { ...ALL_OFF, fetch: true } }).beacon;
+    try {
+      await fetch("/version");
+      expect(observed[0]?.has("x-beacon-request-id")).toBe(false);
+      await first.close();
+      const second = make({
+        instrument: { ...ALL_OFF, fetch: true, requestCorrelation: true },
+      }).beacon;
+      try {
+        const request = new Request("https://app.test/version", {
+          headers: { "x-original": "retained" },
+        });
+        await fetch(request);
+        await fetch(request, { headers: { "x-replacement": "yes" } });
+        await fetch("/ingest");
+        expect(observed[1]?.get("x-original")).toBe("retained");
+        expect(observed[1]?.get("x-beacon-request-id")).toMatch(
+          /^[a-f0-9]{32}$/,
+        );
+        expect(observed[2]?.has("x-original")).toBe(false);
+        expect(observed[2]?.get("x-replacement")).toBe("yes");
+        expect(observed[3]?.has("x-beacon-request-id")).toBe(false);
+        expect(request.headers.has("x-beacon-request-id")).toBe(false);
+      } finally {
+        await second.close();
+      }
+    } finally {
+      await first.close();
+      globalThis.fetch = originalFetch;
+      location.href = originalHref;
+    }
+  });
+
+  test("XHR failed requests retain same-origin correlation without cross-origin headers", async () => {
+    const originalHref = location.href;
+    location.href = "https://app.test/";
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
+    const originalSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+    const headers: string[] = [];
+    XMLHttpRequest.prototype.open = function () {};
+    XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+      if (name === "x-beacon-request-id") headers.push(value);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      Object.defineProperty(this, "status", { configurable: true, value: 0 });
+      this.dispatchEvent(new Event("loadend"));
+    };
+    const { beacon, sent } = make({
+      instrument: { ...ALL_OFF, xhr: true, requestCorrelation: true },
+      signals: { failedRequests: true },
+    });
+    try {
+      const local = new XMLHttpRequest();
+      local.open("GET", "/version");
+      local.send();
+      const external = new XMLHttpRequest();
+      external.open("GET", "https://external.test/version");
+      external.send();
+      await beacon.flush();
+      expect(headers).toHaveLength(1);
+      expect(headers[0]).toMatch(/^[a-f0-9]{32}$/);
+      const failures = sent
+        .flatMap((envelope) => envelope.events)
+        .flatMap(
+          (event) =>
+            (event.extra?.networkFailures as BeaconNetworkFailure[]) ?? [],
+        );
+      expect(failures[0]?.requestAttemptId).toBe(headers[0]);
+      expect(failures[1]?.requestAttemptId).toBeUndefined();
+    } finally {
+      await beacon.close();
+      XMLHttpRequest.prototype.open = originalOpen;
+      XMLHttpRequest.prototype.send = originalSend;
+      XMLHttpRequest.prototype.setRequestHeader = originalSetHeader;
+      location.href = originalHref;
+    }
+  });
+
   test("preserves actionable context for an isolated fetch failure", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => {

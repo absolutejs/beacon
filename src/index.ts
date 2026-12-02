@@ -21,6 +21,7 @@ import { describeRejection } from "./rejection";
  *     → flush: POST envelope to /ingest via sendBeacon / fetch keepalive
  */
 
+import { observeLayoutContext } from "./layoutContext";
 import { BEACON_ATTRIBUTE, BEACON_SIGNAL } from "./contracts";
 import {
   consumeEarlyLayoutShiftBuffer,
@@ -37,7 +38,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.33";
+export const BEACON_SDK_VERSION = "0.7.0-beta.34";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -135,6 +136,9 @@ export type BeaconInstrumentation = {
   fetch?: boolean;
   /** Breadcrumb `XMLHttpRequest` calls (legacy / third-party libs). Default true. */
   xhr?: boolean;
+  /** Attach a fresh x-beacon-request-id to same-origin requests. Default false.
+   * Servers may log this diagnostic ID; it is not an authentication token. */
+  requestCorrelation?: boolean;
   /** Breadcrumb SPA navigations (`pushState`/`replaceState`/`popstate`). Default true. */
   history?: boolean;
   /** Record Network Information API changes as breadcrumbs. Default true. */
@@ -411,6 +415,7 @@ export type BeaconReleaseProbe = {
 };
 
 export type BeaconNetworkFailure = {
+  requestAttemptId?: string;
   /** Request origin only; credentials, path and query are never included. */
   origin?: string;
   sameOrigin?: boolean;
@@ -2633,6 +2638,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     durationMs: number,
     transportKind: BeaconNetworkFailure["transport"],
     errorValue: unknown,
+    requestAttemptId?: string,
   ): void => {
     if (signals === null || signals.failedRequests === false) return;
     const error = toError(errorValue);
@@ -2649,6 +2655,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const properties = errorProperties(error);
     const state = networkState();
     const failure: BeaconNetworkFailure = {
+      ...(requestAttemptId === undefined ? {} : { requestAttemptId }),
       ...requestOrigin(url),
       at: Date.now(),
       durationMs,
@@ -4958,6 +4965,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const minimum =
       signals.disruptiveLayoutShiftMin ?? DISRUPTIVE_LAYOUT_SHIFT_DEFAULT_MIN;
     const reported = new Set<string>();
+    const layoutContext = observeLayoutContext();
+    cleanups.push(layoutContext.close);
     const earlyBuffer = consumeEarlyLayoutShiftBuffer();
     let viewportResizeTimes = [...(earlyBuffer?.resizeTimes ?? [])];
     const earlyInteractionTimes = earlyBuffer?.interactionTimes ?? [];
@@ -5180,6 +5189,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                   viewportVisualWidth: String(entry.viewport.visualWidth),
                 }),
           },
+          undefined,
+          { layoutContext: layoutContext.read() },
         );
       };
       for (const entry of earlyBuffer?.entries ?? []) {
@@ -7836,6 +7847,19 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       });
   };
 
+  const newRequestAttemptId = (url: string): string | undefined => {
+    if (
+      instrument.requestCorrelation !== true ||
+      requestOrigin(url).sameOrigin !== true
+    )
+      return undefined;
+    try {
+      return crypto.randomUUID().replaceAll("-", "");
+    } catch {
+      return undefined;
+    }
+  };
+
   if (instrument.fetch !== false && typeof window.fetch === "function") {
     const originalFetch = window.fetch;
     const wrapped = async (
@@ -7852,13 +7876,34 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         init?.method ?? (input instanceof Request ? input.method : "GET");
       // Never breadcrumb our own ingest POSTs — avoids a feedback loop.
       if (url.includes(endpoint)) return originalFetch(...args);
+      let requestAttemptId: string | undefined;
+      const mode =
+        init?.mode ?? (input instanceof Request ? input.mode : undefined);
+      if (mode !== "no-cors") {
+        try {
+          const id = newRequestAttemptId(url);
+          if (id !== undefined) {
+            const headers = new Headers(
+              init?.headers ??
+                (input instanceof Request ? input.headers : undefined),
+            );
+            headers.set("x-beacon-request-id", id);
+            args[1] = { ...init, headers };
+            requestAttemptId = id;
+          }
+        } catch {
+          /* Diagnostic instrumentation must not change request failures. */
+        }
+      }
+      const correlation =
+        requestAttemptId === undefined ? {} : { requestAttemptId };
       const start = Date.now();
       networkRequestCount += 1;
       recordRequestForStorm?.(url, method);
       try {
         const response = await originalFetch(...args);
         addBreadcrumb({
-          data: { status: response.status },
+          data: { status: response.status, ...correlation },
           message: `${method} ${url} → ${response.status}`,
           type: "fetch",
         });
@@ -7876,11 +7921,22 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         const outcome =
           failureKind(resolved) === "aborted" ? "aborted" : "failed";
         addBreadcrumb({
-          data: { errorMessage: resolved.message, errorName: resolved.name },
+          data: {
+            errorMessage: resolved.message,
+            errorName: resolved.name,
+            ...correlation,
+          },
           message: `${method} ${url} → ${outcome}`,
           type: "fetch",
         });
-        reportFailureSignal(url, method, Date.now() - start, "fetch", error);
+        reportFailureSignal(
+          url,
+          method,
+          Date.now() - start,
+          "fetch",
+          error,
+          requestAttemptId,
+        );
         throw error;
       }
     };
@@ -7914,6 +7970,16 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       const request = meta.get(this);
       // Never breadcrumb our own ingest POSTs — avoids a feedback loop.
       if (request !== undefined && !request.url.includes(endpoint)) {
+        let requestAttemptId: string | undefined;
+        try {
+          const id = newRequestAttemptId(request.url);
+          if (id !== undefined) {
+            this.setRequestHeader("x-beacon-request-id", id);
+            requestAttemptId = id;
+          }
+        } catch {
+          /* Preserve the underlying XHR behavior. */
+        }
         const start = Date.now();
         networkRequestCount += 1;
         recordRequestForStorm?.(request.url, request.method);
@@ -7946,6 +8012,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             addBreadcrumb({
               data: {
                 status: this.status,
+                ...(requestAttemptId === undefined ? {} : { requestAttemptId }),
                 ...(failed ? { outcome } : {}),
               },
               message: `${request.method} ${request.url} → ${
@@ -8009,6 +8076,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                 Date.now() - start,
                 "xhr",
                 error,
+                requestAttemptId,
               );
             }
           },

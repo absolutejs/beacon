@@ -65,6 +65,24 @@ beacon.setUser({ id: currentUserId });
 beacon.captureMessage("checkout started", "info");
 ```
 
+### Correlate requests that never return a response
+
+Set `instrument: { requestCorrelation: true }` to attach a fresh
+`x-beacon-request-id` to same-origin fetch and XHR requests. This is off by
+default; cross-origin requests, no-cors fetches and Beacon ingestion are excluded.
+Failures and breadcrumbs retain the ID as `requestAttemptId`. Log a strictly
+validated 32-character lowercase hexadecimal ID at your proxy and application
+entry point, alongside your independently generated server trace ID. This is
+untrusted diagnostic metadata, never an authorization or identity credential.
+A missing server record does not prove a specific DNS, TLS or connectivity cause.
+
+Layout-shift events also retain `extra.layoutContext`: up to 24 structural
+changes (root attributes, viewport, visibility, fonts and stylesheet events),
+with root font size and device pixel ratio. `startedAt` states coverage, while
+`atReport` is explicitly current state, not a reconstructed historical snapshot.
+The recorder reads no text, input values, URLs or raw style values. Reports
+preceding observer startup remain causally unknown.
+
 ### Preserve pre-hydration layout shifts
 
 If Beacon itself is loaded lazily, install its zero-configuration early buffer
