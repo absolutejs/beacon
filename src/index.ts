@@ -38,7 +38,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.34";
+export const BEACON_SDK_VERSION = "0.7.0-beta.35";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4988,8 +4988,28 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     cleanups.push(() =>
       document.removeEventListener("visibilitychange", recordLayoutVisibility),
     );
+    // Resize dispatch can follow the layout entry from the same rendering frame.
+    // Only use that ordering tolerance when the viewport actually changed.
+    const dimensionChangingResizes: number[] = [];
+    const viewportSize = () =>
+      [
+        window.innerWidth,
+        window.innerHeight,
+        window.visualViewport?.width,
+        window.visualViewport?.height,
+        window.visualViewport?.scale,
+      ].join(":");
+    let previousViewportSize = viewportSize();
     const recordViewportResize = (): void => {
-      viewportResizeTimes.push(performance.now());
+      const at = performance.now();
+      const size = viewportSize();
+      if (size !== previousViewportSize) {
+        dimensionChangingResizes.push(at);
+        if (dimensionChangingResizes.length > VIEWPORT_RESIZE_HISTORY_LIMIT)
+          dimensionChangingResizes.shift();
+      }
+      previousViewportSize = size;
+      viewportResizeTimes.push(at);
       if (viewportResizeTimes.length > VIEWPORT_RESIZE_HISTORY_LIMIT) {
         viewportResizeTimes = viewportResizeTimes.slice(
           -VIEWPORT_RESIZE_HISTORY_LIMIT,
@@ -5066,13 +5086,21 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           navigationAgeMs !== undefined &&
           navigationAgeMs >= 0 &&
           navigationAgeMs <= LAYOUT_SHIFT_SPA_NAVIGATION_SETTLE_MS;
-        const resizeAdjacent = viewportResizeTimes.some((resizedAt) => {
-          const resizeAgeMs = entry.startTime - resizedAt;
-          return (
-            resizeAgeMs >= 0 &&
-            resizeAgeMs <= LAYOUT_SHIFT_VIEWPORT_RESIZE_SETTLE_MS
-          );
-        });
+        const resizeDispatchedAfterLayout = dimensionChangingResizes.some(
+          (at) =>
+            at > entry.startTime &&
+            at <= entry.observedAt &&
+            at - entry.startTime <= 1000 / 60,
+        );
+        const resizeAdjacent =
+          resizeDispatchedAfterLayout ||
+          viewportResizeTimes.some((resizedAt) => {
+            const resizeAgeMs = entry.startTime - resizedAt;
+            return (
+              resizeAgeMs >= 0 &&
+              resizeAgeMs <= LAYOUT_SHIFT_VIEWPORT_RESIZE_SETTLE_MS
+            );
+          });
         if (
           entry.hadRecentInput ||
           beaconSawRecentInput ||

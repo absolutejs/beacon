@@ -1,390 +1,404 @@
 {
-  "contract": 1,
-  "name": "@absolutejs/beacon",
-  "releases": [
-    {
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "Add opt-in same-origin request attempt IDs for fetch and XHR, including response-less failures, without changing caller request data or cross-origin behavior.",
-          "symbols": [
-            "createBeacon",
-            "BeaconInstrumentation",
-            "BeaconNetworkFailure",
-            "BEACON_SDK_VERSION"
-          ]
-        },
-        {
-          "kind": "added",
-          "summary": "Retain bounded root font, pixel ratio, viewport, visibility and stylesheet history with layout-shift reports, explicitly distinguishing observation coverage and report-time state.",
-          "symbols": [
-            "createBeacon"
-          ]
-        }
-      ],
-      "date": "2026-12-01",
-      "version": "0.7.0-beta.34"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Retain wheel-event trust counts, starting scroll position and actual settling delay in scroll-jail diagnostics without changing detection thresholds.",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.33"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Retain browser-standard source function names and character offsets for slow-interaction blocking scripts, preserving legacy fallback and URL privacy.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.32"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Exclude layout shifts observed during hidden visibility intervals using entry-time history, preserve delayed visible and unknown buffered shifts, and report visibility attribution.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.31"
-    },
-    {
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "Include per-page connection identity, connection lifetime and whether a WebSocket opened in flapping close samples; preserve sample age, thresholds and query-value privacy.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.30"
-    },
-    {
-      "changes": [
-        {
-          "detail": "A server that closes a WebSocket with an application code (4000-4999) says why, and that close was dropped as a normal clean close, so a dev server restarting under every preview left no trace. It is now reported as socket_server_close with its code and reason (socketServerCloses: false turns it off). Abnormal closes were reported once per endpoint and code per page, hiding every repeat; each kind is now reported at most once a minute with closeCount, the number since its last report.",
-          "kind": "added",
-          "summary": "Sockets a server closes with a reason are reported, and repeated closes are counted",
-          "symbols": [
-            "BeaconSignals",
-            "BEACON_SIGNAL",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.29"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Retain page and script origins plus installation state transitions for service-worker failures. Keep same-path failures from different origins distinct within the observer without retaining URL query values or changing existing issue messages.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.28"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Describe removed-control focus loss without claiming dialog closure; retain bounded dialog visibility, focus destination and recovery timing evidence, honor focusLoss opt-out, and cancel pending checks on close. Existing issue grouping and detected warnings are preserved.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-30",
-      "version": "0.7.0-beta.27"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Keep rejected background telemetry sends out of application error handlers during normal use and page teardown. Explicit flush and close calls still expose delivery failures to their callers.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-22",
-      "version": "0.7.0-beta.26"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Retain bounded content-free page lifecycle and visibility context on errors and vitals, and guard missing browser policy report types.",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-21",
-      "version": "0.7.0-beta.25"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Preserve safe browser rejection diagnostics instead of empty JSON, handle throwing getters and proxies, and avoid serializing arbitrary rejection payloads or fabricating stacks.",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-11-17",
-      "version": "0.7.0-beta.24"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Require meaningful accumulated pixel scroll intent before reporting scroll jail, avoiding fractional trackpad inertia false positives while retaining blocked-scroll detection.",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-28",
-      "version": "0.7.0-beta.23"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Reuse geometry and computed styles within each layout scan, reducing repeated DOM reads while preserving fresh measurements on subsequent scans.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-27",
-      "version": "0.7.0-beta.22"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Group generated Vue control identities consistently and avoid unnecessary layout reads in layout-shift diagnostics.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-27",
-      "version": "0.7.0-beta.21"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Ship the public outbox export and compiled browser entry",
-          "symbols": [
-            "createOutbox",
-            "createMemoryOutboxStore",
-            "createIndexedDBOutboxStore",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-26",
-      "version": "0.7.0-beta.20"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Keep media playback issues grouped across playback timestamps and buffering states while retaining those measurements as evidence.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-25",
-      "version": "0.7.0-beta.19"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Ignore predominantly horizontal wheel gestures when detecting blocked vertical scrolling, while retaining vertical failures and wheel-axis diagnostics.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-24",
-      "version": "0.7.0-beta.18"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Keep loading and mobile-focus issue fingerprints stable when wait durations, deadlines and keyboard viewport measurements vary.",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-24",
-      "version": "0.7.0-beta.17"
-    },
-    {
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "A durable browser outbox (@absolutejs/beacon/outbox): bounded IndexedDB or memory storage, acknowledged delivery, retry backoff and pruning",
-          "symbols": [
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-10-24",
-      "version": "0.7.0-beta.16"
-    },
-    {
-      "changes": [
-        {
-          "kind": "added",
-          "summary": "Report a modal (an open `<dialog>` or `aria-modal` element) that opens with content but renders under 24px in either direction, such as a flex layout one browser engine collapses to zero height: to the person the click did nothing. New `collapsed_modal` signal with the rendered and content sizes; `signals.collapsedModals: false` turns it off.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SIGNAL",
-            "BeaconSignal",
-            "BeaconSignals",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-30",
-      "version": "0.7.0-beta.15"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Do not report stacked shapes inside one SVG drawing (donut segments, chart bars) as colliding controls; they are hit by their painted geometry, not their shared bounding box.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        },
-        {
-          "kind": "added",
-          "summary": "The noise policy drops an opaque cross-origin \"Script error.\" that carries no stack (`ignoreOpaqueScriptErrors`, default true), and exports `isOpaqueScriptError`.",
-          "symbols": [
-            "createNoisePolicy",
-            "isOpaqueScriptError",
-            "NoisePolicyOptions"
-          ]
-        }
-      ],
-      "date": "2026-09-30",
-      "version": "0.7.0-beta.14"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Do not report a service worker as a failed installation when a newer release replaced it: one that finished installing and then waited, or one cut off mid-install by a newer worker. A worker that fails its own install still reports.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-30",
-      "version": "0.7.0-beta.13"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Stop TBT observation after its measurement window and clean up on close; ignore late vital delivery.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-27",
-      "version": "0.7.0-beta.12"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Do not promote presentation-only Event Timing waits when every overlapping animation frame explicitly reports zero blocking and no scripts. Preserve incidents with positive blocking, script activity, missing attribution, long handlers or meaningful input delay; Web Vitals collection is unchanged.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-27",
-      "version": "0.7.0-beta.11"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Ignore wheel events cancelled by later handlers when detecting scroll jail, and capture bounded scroll geometry, overflow policy, direction and modal ownership for genuine immobility without changing issue grouping.",
-          "symbols": [
-            "createBeacon",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-27",
-      "version": "0.7.0-beta.10"
-    },
-    {
-      "changes": [
-        {
-          "kind": "fixed",
-          "summary": "Exclude known 1Password notification covers and retain request origins in network-failure diagnostics without credentials or query strings. Same-origin grouping remains stable across environments. Keep layout pixel measurements out of fingerprints and include geometry and sticky/fixed ancestor context in collision and occlusion reports. Read only browser-exposed XHR response headers to avoid unsafe-header console errors while preserving available trace correlation.",
-          "symbols": [
-            "createBeacon",
-            "BeaconNetworkFailure",
-            "BEACON_SDK_VERSION"
-          ]
-        }
-      ],
-      "date": "2026-09-27",
-      "version": "0.7.0-beta.9"
-    }
-  ]
+	"contract": 1,
+	"name": "@absolutejs/beacon",
+	"releases": [
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Recognize same-frame layout shifts whose dimension-changing viewport resize notification arrives just afterward",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-03",
+			"version": "0.7.0-beta.35"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Add opt-in same-origin request attempt IDs for fetch and XHR, including response-less failures, without changing caller request data or cross-origin behavior.",
+					"symbols": [
+						"createBeacon",
+						"BeaconInstrumentation",
+						"BeaconNetworkFailure",
+						"BEACON_SDK_VERSION"
+					]
+				},
+				{
+					"kind": "added",
+					"summary": "Retain bounded root font, pixel ratio, viewport, visibility and stylesheet history with layout-shift reports, explicitly distinguishing observation coverage and report-time state.",
+					"symbols": [
+						"createBeacon"
+					]
+				}
+			],
+			"date": "2026-12-01",
+			"version": "0.7.0-beta.34"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Retain wheel-event trust counts, starting scroll position and actual settling delay in scroll-jail diagnostics without changing detection thresholds.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.33"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Retain browser-standard source function names and character offsets for slow-interaction blocking scripts, preserving legacy fallback and URL privacy.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.32"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Exclude layout shifts observed during hidden visibility intervals using entry-time history, preserve delayed visible and unknown buffered shifts, and report visibility attribution.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.31"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Include per-page connection identity, connection lifetime and whether a WebSocket opened in flapping close samples; preserve sample age, thresholds and query-value privacy.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.30"
+		},
+		{
+			"changes": [
+				{
+					"detail": "A server that closes a WebSocket with an application code (4000-4999) says why, and that close was dropped as a normal clean close, so a dev server restarting under every preview left no trace. It is now reported as socket_server_close with its code and reason (socketServerCloses: false turns it off). Abnormal closes were reported once per endpoint and code per page, hiding every repeat; each kind is now reported at most once a minute with closeCount, the number since its last report.",
+					"kind": "added",
+					"summary": "Sockets a server closes with a reason are reported, and repeated closes are counted",
+					"symbols": [
+						"BeaconSignals",
+						"BEACON_SIGNAL",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.29"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Retain page and script origins plus installation state transitions for service-worker failures. Keep same-path failures from different origins distinct within the observer without retaining URL query values or changing existing issue messages.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.28"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Describe removed-control focus loss without claiming dialog closure; retain bounded dialog visibility, focus destination and recovery timing evidence, honor focusLoss opt-out, and cancel pending checks on close. Existing issue grouping and detected warnings are preserved.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-30",
+			"version": "0.7.0-beta.27"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Keep rejected background telemetry sends out of application error handlers during normal use and page teardown. Explicit flush and close calls still expose delivery failures to their callers.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-22",
+			"version": "0.7.0-beta.26"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Retain bounded content-free page lifecycle and visibility context on errors and vitals, and guard missing browser policy report types.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-21",
+			"version": "0.7.0-beta.25"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Preserve safe browser rejection diagnostics instead of empty JSON, handle throwing getters and proxies, and avoid serializing arbitrary rejection payloads or fabricating stacks.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-11-17",
+			"version": "0.7.0-beta.24"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Require meaningful accumulated pixel scroll intent before reporting scroll jail, avoiding fractional trackpad inertia false positives while retaining blocked-scroll detection.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-28",
+			"version": "0.7.0-beta.23"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Reuse geometry and computed styles within each layout scan, reducing repeated DOM reads while preserving fresh measurements on subsequent scans.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-27",
+			"version": "0.7.0-beta.22"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Group generated Vue control identities consistently and avoid unnecessary layout reads in layout-shift diagnostics.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-27",
+			"version": "0.7.0-beta.21"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Ship the public outbox export and compiled browser entry",
+					"symbols": [
+						"createOutbox",
+						"createMemoryOutboxStore",
+						"createIndexedDBOutboxStore",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-26",
+			"version": "0.7.0-beta.20"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Keep media playback issues grouped across playback timestamps and buffering states while retaining those measurements as evidence.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-25",
+			"version": "0.7.0-beta.19"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Ignore predominantly horizontal wheel gestures when detecting blocked vertical scrolling, while retaining vertical failures and wheel-axis diagnostics.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-24",
+			"version": "0.7.0-beta.18"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Keep loading and mobile-focus issue fingerprints stable when wait durations, deadlines and keyboard viewport measurements vary.",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-24",
+			"version": "0.7.0-beta.17"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "A durable browser outbox (@absolutejs/beacon/outbox): bounded IndexedDB or memory storage, acknowledged delivery, retry backoff and pruning",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-10-24",
+			"version": "0.7.0-beta.16"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Report a modal (an open `<dialog>` or `aria-modal` element) that opens with content but renders under 24px in either direction, such as a flex layout one browser engine collapses to zero height: to the person the click did nothing. New `collapsed_modal` signal with the rendered and content sizes; `signals.collapsedModals: false` turns it off.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SIGNAL",
+						"BeaconSignal",
+						"BeaconSignals",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-30",
+			"version": "0.7.0-beta.15"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Do not report stacked shapes inside one SVG drawing (donut segments, chart bars) as colliding controls; they are hit by their painted geometry, not their shared bounding box.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				},
+				{
+					"kind": "added",
+					"summary": "The noise policy drops an opaque cross-origin \"Script error.\" that carries no stack (`ignoreOpaqueScriptErrors`, default true), and exports `isOpaqueScriptError`.",
+					"symbols": [
+						"createNoisePolicy",
+						"isOpaqueScriptError",
+						"NoisePolicyOptions"
+					]
+				}
+			],
+			"date": "2026-09-30",
+			"version": "0.7.0-beta.14"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Do not report a service worker as a failed installation when a newer release replaced it: one that finished installing and then waited, or one cut off mid-install by a newer worker. A worker that fails its own install still reports.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-30",
+			"version": "0.7.0-beta.13"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Stop TBT observation after its measurement window and clean up on close; ignore late vital delivery.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-27",
+			"version": "0.7.0-beta.12"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Do not promote presentation-only Event Timing waits when every overlapping animation frame explicitly reports zero blocking and no scripts. Preserve incidents with positive blocking, script activity, missing attribution, long handlers or meaningful input delay; Web Vitals collection is unchanged.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-27",
+			"version": "0.7.0-beta.11"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Ignore wheel events cancelled by later handlers when detecting scroll jail, and capture bounded scroll geometry, overflow policy, direction and modal ownership for genuine immobility without changing issue grouping.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-27",
+			"version": "0.7.0-beta.10"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
+					"summary": "Exclude known 1Password notification covers and retain request origins in network-failure diagnostics without credentials or query strings. Same-origin grouping remains stable across environments. Keep layout pixel measurements out of fingerprints and include geometry and sticky/fixed ancestor context in collision and occlusion reports. Read only browser-exposed XHR response headers to avoid unsafe-header console errors while preserving available trace correlation.",
+					"symbols": [
+						"createBeacon",
+						"BeaconNetworkFailure",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-09-27",
+			"version": "0.7.0-beta.9"
+		}
+	]
 }
