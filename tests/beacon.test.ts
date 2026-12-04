@@ -7936,7 +7936,130 @@ describe("ambient watchdog signals", () => {
     }
   });
 
-  test("uses the browser color engine for every preserved CSS Color 4 space", async () => {
+  test.each([
+    "color(srgb 0.501960784 0.501960784 0.501960784)",
+    "color(srgb 50.1960784% 50.1960784% 50.1960784% / 100%)",
+    "color(srgb +5.01960784e-1 +5.01960784e-1 +5.01960784e-1)",
+    "color(srgb-linear 0.2158605 0.2158605 0.2158605)",
+    "color(srgb 0 0 0 / 50%)",
+  ])(
+    "detects invisible text on %s without initializing canvas",
+    async (background) => {
+      const button = document.createElement("button");
+      button.textContent = "Contrast fixture";
+      button.style.color = "rgb(128, 128, 128)";
+      setRect(button, rectOf(0, 120, 0, 40));
+      document.body.style.backgroundColor = "rgb(255, 255, 255)";
+      document.body.append(button);
+      let canvasCalls = 0;
+      const originalContext = HTMLCanvasElement.prototype.getContext;
+      const originalStyle = window.getComputedStyle;
+      HTMLCanvasElement.prototype.getContext = (() => {
+        canvasCalls += 1;
+        throw new Error("sRGB checks must not initialize the graphics backend");
+      }) as typeof HTMLCanvasElement.prototype.getContext;
+      window.getComputedStyle = ((element: Element) => {
+        const style = originalStyle.call(window, element);
+        if (element !== button) return style;
+        return new Proxy(style, {
+          get(target, key) {
+            if (key === "backgroundColor") return background;
+            const value = Reflect.get(target, key, target) as unknown;
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }) as typeof window.getComputedStyle;
+      try {
+        const { beacon, sent } = makeWatchdogBeacon();
+        await settle(beacon);
+        expect(signalsSent(sent, "invisible_text")).toHaveLength(1);
+        expect(canvasCalls).toBe(0);
+        await beacon.close();
+      } finally {
+        HTMLCanvasElement.prototype.getContext = originalContext;
+        window.getComputedStyle = originalStyle;
+        button.remove();
+        document.body.style.backgroundColor = "";
+      }
+    },
+  );
+
+  test("converts a repeated fallback color once per scan and rechecks it after resize", async () => {
+    const buttons = Array.from({ length: 8 }, (_, index) => {
+      const button = document.createElement("button");
+      button.textContent = "Contrast fixture";
+      button.style.color = "rgb(255, 255, 255)";
+      setRect(button, rectOf(0, 120, index * 50, index * 50 + 40));
+      return button;
+    });
+    document.body.append(...buttons);
+    let reads = 0;
+    let channel = 0;
+    let fillStyle = "";
+    const context = {
+      get fillStyle() {
+        return fillStyle;
+      },
+      set fillStyle(value: string) {
+        fillStyle = value;
+      },
+      clearRect: () => undefined,
+      fillRect: () => undefined,
+      getImageData: () => {
+        reads += 1;
+        return {
+          data: new Uint8ClampedArray([channel, channel, channel, 255]),
+        };
+      },
+    };
+    const originalContext = HTMLCanvasElement.prototype.getContext;
+    const originalStyle = window.getComputedStyle;
+    HTMLCanvasElement.prototype.getContext = (() =>
+      context) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    window.getComputedStyle = ((element: Element) => {
+      const style = originalStyle.call(window, element);
+      if (!buttons.includes(element as HTMLButtonElement)) return style;
+      return new Proxy(style, {
+        get(target, key) {
+          if (key === "backgroundColor") return "color(display-p3 0.2 0.3 0.4)";
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }) as typeof window.getComputedStyle;
+    try {
+      const { beacon, sent } = makeWatchdogBeacon();
+      await settle(beacon);
+      expect(reads).toBe(1);
+      expect(signalsSent(sent, "invisible_text")).toHaveLength(0);
+      channel = 255;
+      await settle(beacon);
+      expect(reads).toBe(2);
+      expect(signalsSent(sent, "invisible_text")).toHaveLength(1);
+      beacon.captureMessage("scan metrics probe");
+      await beacon.flush();
+      const probe = sent
+        .flatMap((envelope) => envelope.events)
+        .find((event) => event.message === "scan metrics probe");
+      const crumbs = (probe?.extra?.breadcrumbs ?? []) as Array<{
+        message: string;
+        data?: Record<string, unknown>;
+      }>;
+      const scan = crumbs
+        .filter((crumb) => crumb.message === "beacon.layout-scan")
+        .at(-1);
+      expect(scan?.data).toMatchObject({ colorCanvasFallbacks: 1 });
+      expect(Number(scan?.data?.colorCacheHits)).toBeGreaterThan(0);
+      expect(JSON.stringify(scan?.data)).not.toContain("display-p3");
+      await beacon.close();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = originalContext;
+      window.getComputedStyle = originalStyle;
+      buttons.forEach((button) => button.remove());
+    }
+  });
+
+  test("preserves CSS Color 4 coverage while parsing sRGB spaces without canvas", async () => {
     const formats = [
       "oklab(0.627 -0.169 0.083)",
       "lab(50 40 30)",
@@ -8004,7 +8127,9 @@ describe("ambient watchdog signals", () => {
       const { beacon, sent } = makeWatchdogBeacon();
       await settle(beacon);
       expect(signalsSent(sent, "invisible_text")).toHaveLength(0);
-      expect([...convertedFormats]).toEqual(formats);
+      expect([...convertedFormats]).toEqual(
+        formats.filter((format) => !format.startsWith("color(srgb")),
+      );
       await beacon.close();
     } finally {
       HTMLCanvasElement.prototype.getContext = originalGetContext;

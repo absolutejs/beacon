@@ -38,7 +38,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.35";
+export const BEACON_SDK_VERSION = "0.7.0-beta.36";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -3740,6 +3740,9 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     let scanReads: {
       styles: WeakMap<Element, CSSStyleDeclaration>;
       rects: WeakMap<Element, DOMRect>;
+      colors: Map<string, ParsedColor | null>;
+      colorCacheHits: number;
+      colorCanvasFallbacks: number;
     } | null = null;
     const scanStyle = (element: Element): CSSStyleDeclaration => {
       const cached = scanReads?.styles.get(element);
@@ -4406,6 +4409,52 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         r: Number(match[1]),
       };
     };
+    // Computed color-mix() values commonly remain color(srgb ...). Even a
+    // one-pixel canvas can synchronously initialize the browser's graphics
+    // backend on its first draw. These spaces need arithmetic, not rendering.
+    const parseSrgbColor = (value: string): ParsedColor | null => {
+      const match = /^color\(\s*(srgb|srgb-linear)\s+([^()]+)\)$/iu.exec(value);
+      if (match === null || match[2] === undefined) return null;
+      const parts = match[2].trim().split(/\s*\/\s*/u);
+      if (parts.length > 2) return null;
+      const channels = parts[0]?.trim().split(/\s+/u) ?? [];
+      if (channels.length !== 3) return null;
+      const component = (raw: string): number | null => {
+        if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?$/iu.test(raw)) {
+          return null;
+        }
+        const number = Number.parseFloat(raw) / (raw.endsWith("%") ? 100 : 1);
+        return Number.isFinite(number) ? number : null;
+      };
+      const parsed = channels.map(component);
+      const [red, green, blue] = parsed;
+      const alpha = parts[1] === undefined ? 1 : component(parts[1]);
+      if (
+        red == null ||
+        green == null ||
+        blue == null ||
+        alpha === null ||
+        parsed.some((channel) => channel === null || channel < 0 || channel > 1)
+      ) {
+        return null;
+      }
+      const encode = (channel: number): number => {
+        const linear = clamp(channel, 0, 1);
+        const encoded =
+          match[1]?.toLowerCase() === "srgb-linear"
+            ? linear <= 0.0031308
+              ? 12.92 * linear
+              : 1.055 * linear ** (1 / 2.4) - 0.055
+            : linear;
+        return encoded * 255;
+      };
+      return {
+        a: clamp(alpha, 0, 1),
+        b: encode(blue),
+        g: encode(green),
+        r: encode(red),
+      };
+    };
     // Chromium preserves CSS Color 4 values such as Tailwind v4's oklch()
     // palette in getComputedStyle(). Convert them to sRGB before contrast
     // math; treating an unparsed opaque background as transparent makes the
@@ -4447,6 +4496,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     };
     let colorCanvasContext: CanvasRenderingContext2D | null | undefined;
     const parseBrowserColor = (value: string): ParsedColor | null => {
+      if (scanReads !== null) scanReads.colorCanvasFallbacks += 1;
       try {
         if (colorCanvasContext === undefined) {
           const canvas = document.createElement("canvas");
@@ -4484,15 +4534,22 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       }
     };
     const parseColor = (value: string): ParsedColor | null => {
+      const cached = scanReads?.colors.get(value);
+      if (cached !== undefined) {
+        if (scanReads !== null) scanReads.colorCacheHits += 1;
+        return cached;
+      }
       if (value === "" || value === "transparent") {
         return { a: 0, b: 0, g: 0, r: 0 };
       }
 
-      return (
+      const parsed =
         parseRgbColor(value) ??
         parseOklchColor(value) ??
-        parseBrowserColor(value)
-      );
+        parseSrgbColor(value) ??
+        parseBrowserColor(value);
+      scanReads?.colors.set(value, parsed);
+      return parsed;
     };
     const channelLuminance = (channel: number): number => {
       const scaled = channel / 255;
@@ -4894,7 +4951,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     };
 
     const runSettledScan = (): void => {
-      scanReads = { styles: new WeakMap(), rects: new WeakMap() };
+      const startedAt = performance.now();
+      scanReads = {
+        styles: new WeakMap(),
+        rects: new WeakMap(),
+        colors: new Map(),
+        colorCacheHits: 0,
+        colorCanvasFallbacks: 0,
+      };
       try {
         // Geometry and computed colors are meaningless while an active
         // stylesheet failed to attach. Resource instrumentation owns that
@@ -4911,7 +4975,18 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         if (detectThemeMismatch && geometryReady) scanForThemeMismatch();
         if (detectStuckLoading) checkStuckLoading();
       } finally {
+        const reads = scanReads;
         scanReads = null;
+        addBreadcrumb({
+          message: "beacon.layout-scan",
+          type: "custom",
+          data: {
+            durationMs: performance.now() - startedAt,
+            parsedColorCount: reads.colors.size,
+            colorCacheHits: reads.colorCacheHits,
+            colorCanvasFallbacks: reads.colorCanvasFallbacks,
+          },
+        });
       }
     };
 

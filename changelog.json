@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Avoid synchronous canvas initialization for sRGB DOM audits, cache color conversions per scan, and retain bounded scan workload diagnostics",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-04",
+			"version": "0.7.0-beta.36"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Recognize same-frame layout shifts whose dimension-changing viewport resize notification arrives just afterward",
 					"symbols": [
 						"createBeacon",
