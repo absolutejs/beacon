@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Allow explicit unload-safe flushes and fall back to keepalive when the browser refuses the beacon queue.",
+					"symbols": [
+						"Beacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-07",
+			"version": "0.7.0-beta.39"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Share browser-report conversion and opt-in native issue grouping with session attribution",
 					"symbols": [

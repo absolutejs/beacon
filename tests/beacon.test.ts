@@ -70,6 +70,83 @@ afterEach(async () => {
 });
 
 describe("capture + transport", () => {
+  test("explicit lifecycle flush preserves transport intent after the pagehide flush", async () => {
+    const deliveries: { useBeacon: boolean; body: string }[] = [];
+    const beacon = track(
+      createBeacon({
+        project: "web",
+        instrument: ALL_OFF,
+        signals: false,
+        transport: ({ body, useBeacon }) => {
+          deliveries.push({ body, useBeacon });
+        },
+      }),
+    );
+    window.dispatchEvent(new Event("pagehide"));
+    beacon.captureMessage("late lifecycle evidence");
+    await beacon.flush({ useBeacon: true });
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.useBeacon).toBe(true);
+    expect(deliveries[0]?.body).toContain("late lifecycle evidence");
+    beacon.captureMessage("normal");
+    await beacon.flush();
+    expect(deliveries[1]?.useBeacon).toBe(false);
+    window.dispatchEvent(new Event("pageshow"));
+  });
+
+  test("unload transport falls back when sendBeacon refuses or throws and retains auth headers", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, "sendBeacon");
+    const originalFetch = globalThis.fetch;
+    const requests: RequestInit[] = [];
+    let beaconCalls = 0;
+    try {
+      globalThis.fetch = Object.assign(
+        async (_input: RequestInfo | URL, init?: RequestInit) => {
+          requests.push(init ?? {});
+          return new Response(null, { status: 202 });
+        },
+        { preconnect: originalFetch.preconnect },
+      );
+      for (const outcome of [
+        "accepted",
+        "refused",
+        "throw",
+        "authenticated",
+      ] as const) {
+        Object.defineProperty(navigator, "sendBeacon", {
+          configurable: true,
+          value: () => {
+            beaconCalls++;
+            if (outcome === "throw") throw Error("queue unavailable");
+            return outcome === "accepted";
+          },
+        });
+        const beacon = createBeacon({
+          project: "web",
+          instrument: ALL_OFF,
+          signals: false,
+          ...(outcome === "authenticated" ? { key: "test-key" } : {}),
+        });
+        beacon.captureMessage(outcome);
+        await beacon.flush({ useBeacon: true });
+        await beacon.close();
+      }
+      expect(beaconCalls).toBe(3);
+      expect(requests).toHaveLength(3);
+      expect(requests.every((request) => request.keepalive === true)).toBe(
+        true,
+      );
+      expect(requests[2]?.headers).toMatchObject({
+        "x-beacon-key": "test-key",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (descriptor)
+        Object.defineProperty(navigator, "sendBeacon", descriptor);
+      else Reflect.deleteProperty(navigator, "sendBeacon");
+    }
+  });
+
   test("captureException buffers + flush sends a conforming envelope", async () => {
     const { beacon, sent } = make({ environment: "prod", release: "v1" });
     track(beacon);

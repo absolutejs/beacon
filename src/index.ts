@@ -39,7 +39,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.38";
+export const BEACON_SDK_VERSION = "0.7.0-beta.39";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -593,7 +593,8 @@ export type Beacon = {
    * monkey-patching sensitive platform APIs. */
   observeCapability: <T>(name: string, operation: Promise<T>) => Promise<T>;
   /** Flush buffered events now. */
-  flush: () => Promise<void>;
+  /** Prefer sendBeacon for lifecycle evidence captured during page exit. */
+  flush: (options?: { useBeacon?: boolean }) => Promise<void>;
   /** Remove all listeners + do a final flush. */
   close: () => Promise<void>;
 };
@@ -1599,8 +1600,17 @@ const defaultTransport: BeaconTransport = ({ url, body, key, useBeacon }) => {
     key === undefined &&
     typeof navigator.sendBeacon === "function"
   ) {
-    navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
-    return;
+    try {
+      if (
+        navigator.sendBeacon(
+          url,
+          new Blob([body], { type: "application/json" }),
+        )
+      )
+        return;
+    } catch {
+      // A refused queue or unavailable transport must still try keepalive.
+    }
   }
   if (typeof fetch === "function") {
     void fetch(url, {
@@ -8417,7 +8427,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       for (const cleanup of cleanups.splice(0, cleanups.length)) cleanup();
       return flush(true);
     },
-    flush: () => flush(false),
+    flush: (options) => flush(options?.useBeacon === true),
     observeCapability,
     setTags: (next) => {
       tags = { ...tags, ...next };

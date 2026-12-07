@@ -470,3 +470,11 @@ Known extension-owned policy reports retain the existing exclusion policy.
 Canonical reports are browser-reported facts, not synthetic watchdog findings;
 `suppressAutomatedBrowsers` does not suppress them. `reportReleaseAttribution`
 distinguishes observer page context from the receiving release on delayed native deliveries.
+
+For lifecycle diagnostics captured after another `pagehide` listener already
+flushed, call `beacon.flush({ useBeacon: true })`. This requests `sendBeacon`
+without closing the SDK, so back/forward-cache restores can continue reporting.
+The default transport falls back to keepalive fetch if the browser refuses or
+throws while queueing the beacon. Authenticated transports continue using fetch
+because `sendBeacon` cannot set the key header. Delivery remains best-effort;
+queue acceptance is not confirmation that the server received the event.
