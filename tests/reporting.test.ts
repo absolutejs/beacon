@@ -118,6 +118,7 @@ test.each(["legacy", "reporting-api", "disabled"] as const)(
       project: "test",
       signals: {
         browserInterventions: false,
+        reloadLoops: false,
         browserPolicyViolations: mode !== "disabled",
         browserReportGrouping: mode === "reporting-api" ? mode : "legacy",
       },
@@ -151,10 +152,24 @@ test.each(["legacy", "reporting-api", "disabled"] as const)(
       );
       await beacon.flush();
       const events = sent.flatMap((e) => e.events);
-      if (mode === "disabled") expect(events).toHaveLength(0);
-      else if (mode === "legacy")
-        expect(events[0]?.tags?.signal).toBe("browser_policy_violation");
-      else {
+      if (mode === "disabled")
+        expect(
+          events.filter((event) =>
+            ["browser_report", "browser_policy_violation"].includes(
+              event.tags?.signal ?? "",
+            ),
+          ),
+        ).toHaveLength(0);
+      else if (mode === "legacy") {
+        expect(
+          events.filter(
+            (event) => event.tags?.signal === "browser_policy_violation",
+          ),
+        ).toHaveLength(1);
+        expect(
+          events.filter((event) => event.tags?.signal === "browser_report"),
+        ).toHaveLength(0);
+      } else {
         const captured = events.filter(
           (e) => e.tags?.signal === "browser_report",
         );
