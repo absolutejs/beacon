@@ -38,7 +38,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.36";
+export const BEACON_SDK_VERSION = "0.7.0-beta.37";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -5124,9 +5124,16 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         };
       };
       const processLayoutShift = (entry: CapturedLayoutShift): void => {
-        const entryVisibility = visibilityHistory.findLast(
-          (transition) => transition.at <= entry.startTime,
-        )?.state;
+        // ESNext types do not polyfill browser built-ins. Keep this observer
+        // usable in runtimes without Array.prototype.findLast.
+        let entryVisibility: DocumentVisibilityState | undefined;
+        for (let index = visibilityHistory.length - 1; index >= 0; index--) {
+          const transition = visibilityHistory[index];
+          if (transition !== undefined && transition.at <= entry.startTime) {
+            entryVisibility = transition.state;
+            break;
+          }
+        }
         if (entryVisibility === "hidden") return;
         const firstContentfulPaint = performance.getEntriesByName(
           "first-contentful-paint",
@@ -5296,52 +5303,80 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           { layoutContext: layoutContext.read() },
         );
       };
+      let reportedProcessingFailure = false;
+      const safelyProcessLayoutShift = (process: () => void): void => {
+        try {
+          process();
+        } catch (error) {
+          // Observer callbacks run after the setup try/catch has returned.
+          // Preserve one diagnostic per instance without flooding or escaping
+          // into the host page, even if error reporting itself fails.
+          if (reportedProcessingFailure) return;
+          reportedProcessingFailure = true;
+          try {
+            captureException(error, {
+              tags: {
+                component: "beacon.layout-shift",
+                operation: "process-entry",
+              },
+            });
+          } catch {
+            // Telemetry must never break the application it observes.
+          }
+        }
+      };
       for (const entry of earlyBuffer?.entries ?? []) {
-        processLayoutShift({
-          ...entry,
-          buffered: true,
-          observerStartedAt: earlyBuffer?.observerStartedAt ?? 0,
-        });
+        safelyProcessLayoutShift(() =>
+          processLayoutShift({
+            ...entry,
+            buffered: true,
+            observerStartedAt: earlyBuffer?.observerStartedAt ?? 0,
+          }),
+        );
       }
       const observerStartedAt = performance.now();
       const observer = new PerformanceObserver((list) => {
         // Geometry can force layout. Read it only after filtering, and share
         // one snapshot across reports from this observer delivery.
         let viewport: EarlyLayoutShiftViewport | undefined;
-        for (const raw of list.getEntries()) {
-          const entry = raw as PerformanceEntry & {
-            hadRecentInput?: boolean;
-            sources?: Array<{
-              currentRect?: DOMRectReadOnly;
-              node?: Node | null;
-              previousRect?: DOMRectReadOnly;
-            }>;
-            value?: number;
-          };
-          processLayoutShift({
-            buffered: entry.startTime < observerStartedAt,
-            documentReadyState: document.readyState,
-            hadRecentInput: entry.hadRecentInput === true,
-            observedAt: performance.now(),
-            observerStartedAt,
-            sources: (entry.sources ?? []).map((source) => ({
-              currentRect: source.currentRect,
-              ...(source.node === undefined || source.node === null
-                ? {}
-                : { node: source.node }),
-              previousRect: source.previousRect,
-              target:
-                source.node instanceof Element
-                  ? describeElement(source.node)
-                  : "unknown",
-            })),
-            startTime: entry.startTime,
-            value: entry.value ?? 0,
-            get viewport() {
-              return (viewport ??= currentViewport());
-            },
-          });
-        }
+        safelyProcessLayoutShift(() => {
+          for (const raw of list.getEntries()) {
+            safelyProcessLayoutShift(() => {
+              const entry = raw as PerformanceEntry & {
+                hadRecentInput?: boolean;
+                sources?: Array<{
+                  currentRect?: DOMRectReadOnly;
+                  node?: Node | null;
+                  previousRect?: DOMRectReadOnly;
+                }>;
+                value?: number;
+              };
+              processLayoutShift({
+                buffered: entry.startTime < observerStartedAt,
+                documentReadyState: document.readyState,
+                hadRecentInput: entry.hadRecentInput === true,
+                observedAt: performance.now(),
+                observerStartedAt,
+                sources: (entry.sources ?? []).map((source) => ({
+                  currentRect: source.currentRect,
+                  ...(source.node === undefined || source.node === null
+                    ? {}
+                    : { node: source.node }),
+                  previousRect: source.previousRect,
+                  target:
+                    source.node instanceof Element
+                      ? describeElement(source.node)
+                      : "unknown",
+                })),
+                startTime: entry.startTime,
+                value: entry.value ?? 0,
+                get viewport() {
+                  return (viewport ??= currentViewport());
+                },
+              });
+            });
+          }
+        });
       });
       observer.observe({
         buffered: earlyBuffer === undefined,

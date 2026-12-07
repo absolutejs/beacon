@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Process layout shifts without Array.findLast and isolate observer entry failures with bounded diagnostics",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-07",
+			"version": "0.7.0-beta.37"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Avoid synchronous canvas initialization for sRGB DOM audits, cache color conversions per scan, and retain bounded scan workload diagnostics",
 					"symbols": [
 						"createBeacon",
