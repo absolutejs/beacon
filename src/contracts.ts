@@ -1,6 +1,8 @@
 /** Stable names for Beacon's built-in UX and health signals. */
 export const BEACON_SIGNAL = {
   AUTH_FAILURE_STORM: "auth_failure_storm",
+  BROWSER_REPORT: "browser_report",
+  BROWSER_CRASH: "browser_crash",
   BROWSER_INTERVENTION: "browser_intervention",
   BROWSER_POLICY_VIOLATION: "browser_policy_violation",
   BFCACHE_BLOCKED: "bfcache_blocked",

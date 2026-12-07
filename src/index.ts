@@ -1,3 +1,4 @@
+import { browserReportEvent } from "./reporting";
 import { observePageLifecycle } from "./pageLifecycle";
 import { describeRejection } from "./rejection";
 /**
@@ -38,7 +39,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.37";
+export const BEACON_SDK_VERSION = "0.7.0-beta.38";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -198,6 +199,9 @@ export type BeaconSignals = {
   /** Deprecation, permissions-policy, integrity, and cross-origin policy
    * reports exposed by ReportingObserver. Default true. */
   browserPolicyViolations?: boolean;
+  /** Use native Reporting API issue identities and retain report attribution.
+   * Default legacy preserves existing consumer issue grouping. */
+  browserReportGrouping?: "legacy" | "reporting-api";
   /** Enforced Content Security Policy violations. Default true. */
   cspViolations?: boolean;
   /** Rejected clipboard writes, including failures handled by application
@@ -2904,37 +2908,81 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         "coep",
       ];
       const reported = new Set<string>();
+      let reportedFailure = false;
       const observer = new ReportingObserver(
         (reports) => {
           for (const report of reports) {
-            if (typeof report.type !== "string" || report.type === "") continue;
-            const body = report.body as unknown as {
-              id?: unknown;
-              sourceFile?: unknown;
-              lineNumber?: unknown;
-            };
-            const id =
-              typeof body.id === "string" && body.id !== ""
-                ? body.id.slice(0, SIGNAL_TEXT_MAX)
-                : report.type;
-            const key = `${report.type}|${id}|${shortUrl(report.url || location.href)}`;
-            if (reported.has(key)) continue;
-            reported.add(key);
-            emitSignal(
-              `Browser policy violation — ${report.type} ${id} — ${shortUrl(location.href)}`,
-              {
-                policyId: id,
-                reportType: report.type,
-                reportUrl: report.url || location.href,
-                signal: BEACON_SIGNAL.BROWSER_POLICY_VIOLATION,
-                ...(typeof body.sourceFile === "string"
-                  ? { sourceFile: body.sourceFile }
-                  : {}),
-                ...(typeof body.lineNumber === "number"
-                  ? { sourceLine: String(body.lineNumber) }
-                  : {}),
-              },
-            );
+            try {
+              if (
+                typeof report.type !== "string" ||
+                !reportTypes.includes(report.type)
+              )
+                continue;
+              if (signals.browserReportGrouping === "reporting-api") {
+                const event = browserReportEvent(
+                  { type: report.type, url: report.url, body: report.body },
+                  {
+                    delivery: "observer",
+                    includeUserAgent: true,
+                    userAgent: navigator.userAgent,
+                  },
+                );
+                if (event === null) continue;
+                const key = [
+                  event.groupingKey,
+                  event.tags?.sourcePath,
+                  event.tags?.sourceFile,
+                  event.tags?.sourceLine,
+                  event.tags?.sourceColumn,
+                ].join("|");
+                if (reported.has(key) || reported.size >= 100) continue;
+                reported.add(key);
+                push(event);
+                continue;
+              }
+              if (typeof report.type !== "string" || report.type === "")
+                continue;
+              const body = report.body as unknown as {
+                id?: unknown;
+                sourceFile?: unknown;
+                lineNumber?: unknown;
+              };
+              const id =
+                typeof body.id === "string" && body.id !== ""
+                  ? body.id.slice(0, SIGNAL_TEXT_MAX)
+                  : report.type;
+              const key = `${report.type}|${id}|${shortUrl(report.url || location.href)}`;
+              if (reported.has(key)) continue;
+              reported.add(key);
+              emitSignal(
+                `Browser policy violation — ${report.type} ${id} — ${shortUrl(location.href)}`,
+                {
+                  policyId: id,
+                  reportType: report.type,
+                  reportUrl: report.url || location.href,
+                  signal: BEACON_SIGNAL.BROWSER_POLICY_VIOLATION,
+                  ...(typeof body.sourceFile === "string"
+                    ? { sourceFile: body.sourceFile }
+                    : {}),
+                  ...(typeof body.lineNumber === "number"
+                    ? { sourceLine: String(body.lineNumber) }
+                    : {}),
+                },
+              );
+            } catch (error) {
+              if (reportedFailure) continue;
+              reportedFailure = true;
+              try {
+                captureException(error, {
+                  tags: {
+                    component: "beacon.browser-report",
+                    operation: "process-report",
+                  },
+                });
+              } catch {
+                /* Never escape into the host page. */
+              }
+            }
           }
         },
         { buffered: true, types: reportTypes },

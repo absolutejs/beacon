@@ -1,0 +1,191 @@
+/** Convert browser Reporting API deliveries into the normal Beacon envelope. */
+import { BEACON_SIGNAL } from "./contracts";
+import type { BeaconEvent } from "./index";
+
+export type BrowserReportContext = {
+  receivedAt?: number;
+  delivery?: "reporting-api" | "observer";
+  /** Opt in to bounded browser identification; never infer a user identity. */
+  includeUserAgent?: boolean;
+  /** Fallback when the report omits user_agent (e.g. the delivery header). */
+  userAgent?: string;
+};
+
+type BrowserReportingOptions = {
+  project: string;
+  release?: string;
+  environment?: string;
+};
+
+type BrowserReport = {
+  age?: unknown;
+  body?: unknown;
+  type?: unknown;
+  url?: unknown;
+  user_agent?: unknown;
+};
+
+const text = (value: unknown, maximum = 200): string | undefined =>
+  typeof value === "string" && value.trim() !== ""
+    ? value.trim().slice(0, maximum)
+    : undefined;
+
+const reportIdentity = (type: string, body: Record<string, unknown>): string =>
+  text(body.id) ??
+  text(body.effectiveDirective) ??
+  text(body["effective-directive"]) ??
+  text(body.violatedDirective) ??
+  text(body["violated-directive"]) ??
+  text(body.reason) ??
+  type;
+
+const reportPath = (value: unknown): string => {
+  if (typeof value !== "string") return "unknown";
+  try {
+    const url = new URL(value, "https://errors.invalid");
+    return url.pathname || "/";
+  } catch {
+    return value.replace(/[?#].*$/u, "").slice(0, 200) || "unknown";
+  }
+};
+
+/** Extension-origin scripts are outside the application's shipped runtime.
+ * Keep first-party reports even when their URL path merely mentions extensions. */
+const isExtensionSource = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  try {
+    return [
+      "chrome-extension:",
+      "moz-extension:",
+      "safari-web-extension:",
+    ].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
+export const browserReportEvent = (
+  value: unknown,
+  context: BrowserReportContext = {},
+): BeaconEvent | null => {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return null;
+  const report = value as BrowserReport;
+  const receivedAt = context.receivedAt ?? Date.now();
+  const type = text(report.type, 80);
+  if (type === undefined) return null;
+  let rawBody = report.body;
+  if (rawBody !== null && typeof rawBody === "object") {
+    const serialize = Reflect.get(rawBody, "toJSON");
+    if (typeof serialize === "function")
+      rawBody = Reflect.apply(serialize, rawBody, []);
+  }
+  const body =
+    rawBody !== null && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as Record<string, unknown>)
+      : {};
+  if (
+    ["deprecation", "intervention", "permissions-policy-violation"].includes(
+      type,
+    ) &&
+    isExtensionSource(body.sourceFile)
+  )
+    return null;
+  const path = reportPath(report.url);
+  const identity = type === "crash" ? path : reportIdentity(type, body);
+  const age =
+    typeof report.age === "number" &&
+    Number.isFinite(report.age) &&
+    report.age >= 0
+      ? report.age
+      : 0;
+  const crash = type === "crash";
+  const userAgent =
+    context.includeUserAgent === true
+      ? (text(report.user_agent, 512) ?? text(context.userAgent, 512))
+      : undefined;
+  const sourceFile = text(body.sourceFile, 2048);
+  let reportSource = sourceFile === undefined ? "unavailable" : "unresolved";
+  let sourceOrigin: string | undefined;
+  let safeSourceFile = sourceFile;
+  let page: URL | undefined;
+  try {
+    page = new URL(typeof report.url === "string" ? report.url : "");
+  } catch {
+    /* Unknown document origin. */
+  }
+  try {
+    const source =
+      sourceFile === undefined ? undefined : new URL(sourceFile, page);
+    if (source) {
+      if (["http:", "https:"].includes(source.protocol)) {
+        sourceOrigin = source.origin;
+        if (page && ["http:", "https:"].includes(page.protocol))
+          reportSource =
+            source.origin === page.origin ? "first-party" : "third-party";
+      }
+      source.username = "";
+      source.password = "";
+      source.search = "";
+      source.hash = "";
+      // Keep relative source spelling for compatibility with existing consumers.
+      safeSourceFile = sourceFile?.startsWith("/")
+        ? source.pathname
+        : source.toString();
+    }
+  } catch {
+    safeSourceFile = sourceFile?.replace(/[?#].*$/u, "");
+  }
+
+  return {
+    at: Math.max(0, receivedAt - age),
+    extra: {
+      reportBody: {
+        ...body,
+        ...(safeSourceFile === undefined ? {} : { sourceFile: safeSourceFile }),
+      },
+      reportDeliveryAgeMs: age,
+    },
+    groupingKey: `browser-report:${type}:${identity}`,
+    level: crash ? "error" : "warning",
+    message: crash
+      ? `Browser process crashed — ${path}`
+      : `Browser report — ${type} ${identity} — ${path}`,
+    name: crash ? "BrowserCrash" : "BrowserReport",
+    tags: {
+      reportIdentity: identity,
+      ...(safeSourceFile === undefined ? {} : { sourceFile: safeSourceFile }),
+      ...(typeof body.lineNumber === "number" &&
+      Number.isInteger(body.lineNumber) &&
+      body.lineNumber >= 0
+        ? { sourceLine: String(body.lineNumber) }
+        : {}),
+      ...(typeof body.columnNumber === "number" &&
+      Number.isInteger(body.columnNumber) &&
+      body.columnNumber >= 0
+        ? { sourceColumn: String(body.columnNumber) }
+        : {}),
+      reportDelivery: context.delivery ?? "reporting-api",
+      reportReleaseAttribution:
+        context.delivery === "observer" ? "page" : "delivery",
+      reportSource,
+      ...(sourceOrigin === undefined ? {} : { sourceOrigin }),
+      ...(userAgent === undefined
+        ? {}
+        : {
+            userAgent,
+            userAgentSource:
+              text(report.user_agent, 512) === undefined
+                ? context.delivery === "observer"
+                  ? "observer"
+                  : "delivery"
+                : "report",
+          }),
+      reportType: type,
+      signal: crash
+        ? BEACON_SIGNAL.BROWSER_CRASH
+        : BEACON_SIGNAL.BROWSER_REPORT,
+      sourcePath: path,
+    },
+  };
+};

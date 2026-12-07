@@ -1,0 +1,191 @@
+import { expect, test } from "bun:test";
+import { browserReportEvent } from "../src/reporting";
+import { createBeacon, type BeaconEnvelope } from "../src/index";
+
+const report = (sourceFile?: string) => ({
+  type: "deprecation",
+  url: "https://app.test/?secret=private",
+  user_agent: "Original browser",
+  age: 50,
+  body: {
+    id: "PersistentQuotaType",
+    message: "Use navigator.storage",
+    lineNumber: 2262,
+    columnNumber: 49,
+    ...(sourceFile === undefined ? {} : { sourceFile }),
+  },
+});
+test("preserves explicit missing attribution, original browser and delivery age without inferring a session", () => {
+  const event = browserReportEvent(report(), {
+    receivedAt: 1000,
+    includeUserAgent: true,
+    userAgent: "Delivery browser",
+  });
+  expect(event).toMatchObject({
+    at: 950,
+    groupingKey: "browser-report:deprecation:PersistentQuotaType",
+    tags: {
+      userAgent: "Original browser",
+      userAgentSource: "report",
+      reportSource: "unavailable",
+      reportDelivery: "reporting-api",
+    },
+    extra: {
+      reportBody: {
+        lineNumber: 2262,
+        columnNumber: 49,
+        message: "Use navigator.storage",
+      },
+    },
+  });
+  expect(event?.extra?.sessionId).toBeUndefined();
+  expect(JSON.stringify(event)).not.toContain("secret=private");
+  expect(browserReportEvent(report())?.tags?.userAgent).toBeUndefined();
+  expect(
+    browserReportEvent(
+      { ...report(), user_agent: " " },
+      { includeUserAgent: true, userAgent: "fallback" },
+    )?.tags,
+  ).toMatchObject({ userAgent: "fallback", userAgentSource: "delivery" });
+  expect(
+    browserReportEvent(
+      { ...report(), user_agent: "x".repeat(600) },
+      { includeUserAgent: true },
+    )?.tags?.userAgent?.length,
+  ).toBe(512);
+});
+test("classifies actual source origins and strips URL credentials and query data", () => {
+  expect(
+    browserReportEvent(report("/app.js?token=private#fragment"))?.tags
+      ?.reportSource,
+  ).toBe("first-party");
+  const event = browserReportEvent(
+    report("https://user:password@vendor.test/script.js?key=private#fragment"),
+  );
+  expect(event?.tags).toMatchObject({
+    reportSource: "third-party",
+    sourceOrigin: "https://vendor.test",
+  });
+  expect(event?.extra?.reportBody).toMatchObject({
+    sourceFile: "https://vendor.test/script.js",
+  });
+  const unknown = browserReportEvent({
+    ...report("https://user:password@vendor.test/script.js?key=private"),
+    url: undefined,
+  });
+  expect(unknown?.tags?.reportSource).toBe("unresolved");
+  expect(JSON.stringify(unknown)).not.toContain("password");
+  expect(
+    browserReportEvent(report("chrome-extension://id/injected.js")),
+  ).toBeNull();
+  expect(
+    browserReportEvent(report("https://app.test/chrome-extension/file.js")),
+  ).not.toBeNull();
+});
+test("malformed reports are rejected and native report-body serializers retain prototype-backed fields", () => {
+  expect(browserReportEvent(null)).toBeNull();
+  expect(browserReportEvent([])).toBeNull();
+  expect(browserReportEvent({ type: 4 })).toBeNull();
+  class Body {
+    toJSON() {
+      return report().body;
+    }
+  }
+  expect(
+    browserReportEvent({ ...report(), body: new Body() })?.extra?.reportBody,
+  ).toEqual(report().body);
+});
+test.each(["legacy", "reporting-api", "disabled"] as const)(
+  "observer attribution mode %s preserves grouping, correlation and callback isolation",
+  async (mode) => {
+    const original = globalThis.ReportingObserver;
+    let deliver: ReportingObserverCallback | undefined;
+    class Observer {
+      constructor(private callback: ReportingObserverCallback) {}
+      observe(options?: unknown) {
+        void options;
+        deliver = this.callback;
+      }
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    globalThis.ReportingObserver =
+      Observer as unknown as typeof ReportingObserver;
+    const sent: BeaconEnvelope[] = [];
+    const beacon = createBeacon({
+      project: "test",
+      signals: {
+        browserInterventions: false,
+        browserPolicyViolations: mode !== "disabled",
+        browserReportGrouping: mode === "reporting-api" ? mode : "legacy",
+      },
+      instrument: {
+        console: false,
+        fetch: false,
+        history: false,
+        globalErrors: false,
+        unhandledRejections: false,
+      },
+      transport: ({ body }) => {
+        sent.push(JSON.parse(body));
+      },
+    });
+    try {
+      beacon.addBreadcrumb({ message: "context before report" });
+      const good = report("https://vendor.test/script.js");
+      const bad = {
+        ...good,
+        body: {
+          toJSON() {
+            throw Error("bad report serializer");
+          },
+        },
+      };
+      const entries =
+        mode === "reporting-api" ? [bad, bad, good, good] : [good, good];
+      deliver?.(
+        entries as unknown as Report[],
+        new Observer(() => {}) as unknown as ReportingObserver,
+      );
+      await beacon.flush();
+      const events = sent.flatMap((e) => e.events);
+      if (mode === "disabled") expect(events).toHaveLength(0);
+      else if (mode === "legacy")
+        expect(events[0]?.tags?.signal).toBe("browser_policy_violation");
+      else {
+        const captured = events.filter(
+          (e) => e.tags?.signal === "browser_report",
+        );
+        expect(captured).toHaveLength(1);
+        expect(captured[0]?.groupingKey).toBe(
+          browserReportEvent(good)?.groupingKey,
+        );
+        expect(captured[0]?.extra).toMatchObject({
+          sdkVersion: expect.any(String),
+          sessionId: expect.any(String),
+          breadcrumbs: [
+            {
+              message: "context before report",
+              at: expect.any(Number),
+              type: "custom",
+            },
+          ],
+          reportBody: {
+            columnNumber: 49,
+            lineNumber: 2262,
+            sourceFile: "https://vendor.test/script.js",
+          },
+        });
+        expect(captured[0]?.tags?.reportDelivery).toBe("observer");
+        expect(
+          events.filter((e) => e.tags?.component === "beacon.browser-report"),
+        ).toHaveLength(1);
+      }
+    } finally {
+      await beacon.close();
+      globalThis.ReportingObserver = original;
+    }
+  },
+);

@@ -448,3 +448,25 @@ and closing the SDK cancels pending observations. Rendered state checks DOM
 connectivity, native dialog open state, hidden/inert attributes, and computed
 visibility on the element and its ancestors; it does not establish viewport
 intersection or lack of occlusion.
+
+### Correlating native browser reports
+
+Set `signals.browserReportGrouping` to `"reporting-api"` alongside
+`browserPolicyViolations: true` when the application also receives native Reporting
+API deliveries. Observer reports use the native `browser-report:<type>:<identity>`
+issue key, while retaining Beacon session, lifecycle, release and breadcrumb context.
+The default `"legacy"` mode preserves existing issue grouping. Identical observer
+reports are deduplicated per instance, with at most 100 retained identities; native
+and observer deliveries can still be separate events in the same issue. Inspect
+`reportDelivery` rather than treating delivery count as affected-user count.
+
+`@absolutejs/beacon/reporting` exports the browser-safe `browserReportEvent` converter
+and `BrowserReportContext`. Server adapters can use the same converter without
+loading the SDK. Browser identification is opt-in via `includeUserAgent`; a bounded
+report `user_agent` takes precedence over the delivery fallback. Script URLs omit
+credentials, query strings and fragments. Missing script attribution is explicitly
+`unavailable`; no session or originating user is inferred for delayed native reports.
+Known extension-owned policy reports retain the existing exclusion policy.
+Canonical reports are browser-reported facts, not synthetic watchdog findings;
+`suppressAutomatedBrowsers` does not suppress them. `reportReleaseAttribution`
+distinguishes observer page context from the receiving release on delayed native deliveries.
