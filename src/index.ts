@@ -39,7 +39,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.42";
+export const BEACON_SDK_VERSION = "0.7.0-beta.43";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -174,6 +174,9 @@ export type BeaconResourceFailure = {
  * `console.error`. Each detector is feature-gated and independently tunable.
  */
 export type BeaconSignals = {
+  /** Opt in by mapping static data-beacon-name codes to permitted data-beacon-blocked-reason codes.
+   * Records attempts on disabled controls, never their labels, values or form contents. */
+  blockedActions?: Readonly<Record<string, readonly string[]>>;
   /** Suppress synthetic watchdog findings for WebDriver and explicitly
    * identified crawler/audit user agents. Explicit exceptions and messages
    * are unaffected. Default false. */
@@ -3585,6 +3588,65 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
 
   if (instrument.clicks !== false && typeof document !== "undefined") {
     if (signals !== null) {
+      const allowed = signals.blockedActions;
+      if (allowed) {
+        const recent = new WeakMap<
+          Element,
+          { at: number; action: string; reason: string }
+        >();
+        const observeBlocked = (event: Event) => {
+          if (!(event.target instanceof Element)) return;
+          if (event instanceof MouseEvent && event.button !== 0) return;
+          if (
+            event instanceof KeyboardEvent &&
+            (event.repeat || (event.key !== "Enter" && event.key !== " "))
+          )
+            return;
+          const control = event.target.closest(
+            `[${BEACON_ATTRIBUTE.BLOCKED_REASON}]`,
+          );
+          if (
+            !control ||
+            (!control.matches(":disabled") &&
+              control.getAttribute("aria-disabled") !== "true")
+          )
+            return;
+          const action = control.getAttribute(BEACON_ATTRIBUTE.NAME);
+          const reason = control.getAttribute(BEACON_ATTRIBUTE.BLOCKED_REASON);
+          const code = /^[a-z][a-z0-9_-]{0,63}$/;
+          if (
+            !action ||
+            !reason ||
+            !code.test(action) ||
+            !code.test(reason) ||
+            !Object.prototype.hasOwnProperty.call(allowed, action) ||
+            !allowed[action]?.includes(reason)
+          )
+            return;
+          const at = Date.now();
+          const previous = recent.get(control);
+          if (
+            previous?.action === action &&
+            previous.reason === reason &&
+            at - previous.at < 2000
+          )
+            return;
+          recent.set(control, { action, reason, at });
+          emitSignal(`Blocked action — ${action} — ${reason}`, {
+            signal: BEACON_SIGNAL.BLOCKED_ACTION,
+            action,
+            reason,
+            interaction: event.type,
+          });
+        };
+        // Native disabled controls suppress click. Pointerdown still identifies an attempt.
+        for (const type of ["pointerdown", "keydown", "click"]) {
+          document.addEventListener(type, observeBlocked, true);
+          cleanups.push(() =>
+            document.removeEventListener(type, observeBlocked, true),
+          );
+        }
+      }
       const originalWindowOpen = window.open;
       const wrappedWindowOpen = ((
         ...args: Parameters<typeof window.open>

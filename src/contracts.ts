@@ -7,6 +7,7 @@ export const BEACON_SIGNAL = {
   BROWSER_POLICY_VIOLATION: "browser_policy_violation",
   BFCACHE_BLOCKED: "bfcache_blocked",
   CAPABILITY_FAILURE: "capability_failure",
+  BLOCKED_ACTION: "blocked_action",
   BLANK_APP_ROOT: "blank_app_root",
   CONSOLE_ERROR: "console_error",
   CONTROL_COLLISION: "control_collision",
@@ -63,6 +64,7 @@ export type BeaconSignal = (typeof BEACON_SIGNAL)[keyof typeof BEACON_SIGNAL];
 /** Stable DOM attributes understood by Beacon's instrumentation. */
 export const BEACON_ATTRIBUTE = {
   APP_ROOT: "data-beacon-app-root",
+  BLOCKED_REASON: "data-beacon-blocked-reason",
   CONTROL_GROUP: "data-beacon-control-group",
   DEAD_CLICK: "data-beacon-dead-click",
   NAME: "data-beacon-name",

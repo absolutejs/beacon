@@ -681,6 +681,62 @@ describe("auto-instrumentation", () => {
     button.remove();
   });
 
+  test("blocked attempts require allowlisted codes and exclude labels and field values", async () => {
+    const sent: BeaconEnvelope[] = [];
+    const beacon = track(
+      createBeacon({
+        instrument: { ...ALL_OFF, clicks: true },
+        project: "web",
+        signals: {
+          blockedActions: { send: ["missing_recipient", "invalid_recipient"] },
+          deadClicks: false,
+          rageClicks: false,
+        },
+        transport: ({ body }) => {
+          sent.push(JSON.parse(body) as BeaconEnvelope);
+        },
+      }),
+    );
+    const button = document.createElement("button");
+    button.textContent = "private@example.org";
+    button.value = "secret-draft";
+    document.body.append(button);
+    const attempt = () =>
+      button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    button.setAttribute(BEACON_ATTRIBUTE.NAME, "send");
+    button.setAttribute(BEACON_ATTRIBUTE.BLOCKED_REASON, "missing_recipient");
+    attempt();
+    button.disabled = true;
+    button.setAttribute(BEACON_ATTRIBUTE.BLOCKED_REASON, "private@example.org");
+    attempt();
+    button.setAttribute(BEACON_ATTRIBUTE.BLOCKED_REASON, "missing_recipient");
+    attempt();
+    attempt();
+    button.disabled = false;
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute(BEACON_ATTRIBUTE.BLOCKED_REASON, "invalid_recipient");
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+    );
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await beacon.flush();
+    const events = sent.flatMap((batch) => batch.events);
+    expect(events.map((event) => event.tags?.reason)).toEqual([
+      "missing_recipient",
+      "invalid_recipient",
+    ]);
+    expect(events[0]?.tags).toMatchObject({
+      signal: "blocked_action",
+      action: "send",
+      interaction: "pointerdown",
+    });
+    expect(events[1]?.tags?.interaction).toBe("keydown");
+    expect(JSON.stringify(events)).not.toMatch(/private@example|secret-draft/);
+    button.remove();
+  });
+
   test("recognizes property-only form updates as a click response", async () => {
     const sent: BeaconEnvelope[] = [];
     const beacon = track(
