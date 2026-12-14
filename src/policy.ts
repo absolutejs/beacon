@@ -475,3 +475,59 @@ export const reliabilitySignalPreset = (
     thrashedCursors: behavioural,
   };
 };
+
+type ImportTiming = { file?: string; status?: number; durationMs?: number };
+const safeImportTiming = (timing: ImportTiming) => ({
+  ...(typeof timing.file === "string" &&
+  /^[\w.-]{1,128}\.m?js$/i.test(timing.file)
+    ? { file: timing.file }
+    : {}),
+  ...(typeof timing.status === "number" &&
+  Number.isInteger(timing.status) &&
+  timing.status >= 100 &&
+  timing.status <= 599
+    ? { status: timing.status }
+    : {}),
+  ...(typeof timing.durationMs === "number" &&
+  Number.isFinite(timing.durationMs) &&
+  timing.durationMs >= 0
+    ? { durationMs: Math.round(timing.durationMs) }
+    : {}),
+});
+
+/** Use a static component label (for example Home.Pricing). Chunk hashes
+ * identify occurrences, never issues. Compatible with @absolutejs/pwa/client. */
+export const assetImportEvent = (
+  component: string,
+  diagnostic: {
+    outcome: "recovered" | "failed" | "offline";
+    attempts: 1 | 2;
+    online: boolean;
+    elapsedMs: number;
+    initial: ImportTiming;
+    retry?: ImportTiming;
+  },
+) => {
+  const label = /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(component)
+    ? component
+    : "unknown";
+  const { outcome, attempts, online, elapsedMs, initial, retry } = diagnostic;
+  const level = outcome === "failed" ? "error" : "info";
+  return {
+    message: `Asset import ${outcome} — ${label}`,
+    level,
+    context: {
+      groupingKey: `asset-import:${label}:${outcome}`,
+      tags: { assetComponent: label, assetOutcome: outcome },
+      extra: {
+        assetImport: {
+          attempts,
+          online,
+          elapsedMs,
+          initial: safeImportTiming(initial),
+          ...(retry ? { retry: safeImportTiming(retry) } : {}),
+        },
+      },
+    },
+  } as const;
+};

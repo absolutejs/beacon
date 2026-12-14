@@ -9,6 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BeaconEvent } from "../src/index";
 import {
+  assetImportEvent,
   ATTRIBUTION_REPORTING_DEPRECATION,
   BEACON_SIGNAL,
   createNoisePolicy,
@@ -424,4 +425,41 @@ describe("reliabilitySignalPreset", () => {
   test("leaves untouched detectors at their Beacon defaults", () => {
     expect("consoleErrors" in reliabilitySignalPreset()).toBe(false);
   });
+});
+
+test("asset import events separate sections and outcomes, independent of build hash", () => {
+  const failure = {
+    outcome: "failed",
+    online: true,
+    attempts: 2,
+    elapsedMs: 21,
+    initial: { file: "chunk-abc.js", status: 503, durationMs: 12 },
+  } as const;
+  const a = assetImportEvent("Home.Pricing", failure);
+  const b = assetImportEvent("Home.Pricing", {
+    ...failure,
+    initial: { file: "chunk-next.js" },
+  });
+  const recovered = assetImportEvent("Home.Pricing", {
+    ...failure,
+    outcome: "recovered",
+  });
+  expect(a.context.groupingKey).toBe(b.context.groupingKey);
+  expect(a.context.groupingKey).not.toBe(
+    assetImportEvent("Home.Faq", failure).context.groupingKey,
+  );
+  expect(a.context.groupingKey).not.toBe(recovered.context.groupingKey);
+  expect(a.level).toBe("error");
+  expect(a.context.extra.assetImport.initial).toEqual(failure.initial);
+  expect(recovered.level).toBe("info");
+  const offline = assetImportEvent("https://private.test", {
+    ...failure,
+    attempts: 1,
+    online: false,
+    outcome: "offline",
+    initial: { file: "/path/private.js?q=secret" },
+    retry: { file: "secret?token" },
+  });
+  expect(offline.level).toBe("info");
+  expect(JSON.stringify(offline)).not.toMatch(/private|secret/);
 });
