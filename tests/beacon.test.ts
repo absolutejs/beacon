@@ -8,6 +8,7 @@ import {
   BEACON_SDK_VERSION,
   BEACON_TRACE_HEADER,
   createBeacon,
+  isAutomatedBrowser,
   isKnownBeaconNoise,
   type Beacon,
   type BeaconEnvelope,
@@ -1775,6 +1776,63 @@ describe("auto-instrumentation", () => {
       ),
     ).toBe(true);
   });
+
+  test.each([
+    [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))",
+      true,
+    ],
+    ["Mozilla/5.0 (compatible; Meta-WebIndexer/2.0)", true],
+    ["Mozilla/5.0 Chrome/145.0.0.0 Safari/537.36", false],
+    [
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 [FBAN/FBIOS;FBAV/500.0]",
+      false,
+    ],
+    ["Mozilla/5.0 meta-webindexer-preview/1.0", false],
+  ] as const)(
+    "Meta web indexer classification and import reporting for %s",
+    async (agent, crawler) => {
+      const webdriver = Object.getOwnPropertyDescriptor(navigator, "webdriver");
+      Object.defineProperty(navigator, "webdriver", {
+        configurable: true,
+        value: false,
+      });
+      const original = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: agent,
+      });
+      try {
+        const { beacon, sent } = make();
+        track(beacon);
+        beacon.captureException(
+          new TypeError(
+            "Failed to fetch dynamically imported module: https://example.test/chunk.js",
+          ),
+        );
+        beacon.captureMessage("Section import failed", "error");
+        await beacon.flush();
+        expect(sent.flatMap((batch) => batch.events)).toHaveLength(
+          crawler ? 0 : 2,
+        );
+        expect(isAutomatedBrowser()).toBe(crawler);
+        if (crawler) {
+          const diagnostic = make({ filterKnownNoise: false });
+          track(diagnostic.beacon);
+          diagnostic.beacon.captureMessage("Crawler diagnostic", "error");
+          await diagnostic.beacon.flush();
+          expect(diagnostic.sent.flatMap((batch) => batch.events)).toHaveLength(
+            1,
+          );
+        }
+      } finally {
+        if (webdriver) Object.defineProperty(navigator, "webdriver", webdriver);
+        else Reflect.deleteProperty(navigator, "webdriver");
+        if (original) Object.defineProperty(navigator, "userAgent", original);
+        else Reflect.deleteProperty(navigator, "userAgent");
+      }
+    },
+  );
 
   test("preserves browser location when an uncaught error has no Error object", async () => {
     const sent: BeaconEnvelope[] = [];
