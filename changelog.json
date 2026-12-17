@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "Remove signed resource paths, query credentials, policy nonces and inline samples from CSP reports while retaining blocked origins and source locations",
+					"symbols": [
+						"browserReportEvent",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-17",
+			"version": "0.7.0-beta.46"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Recognize Meta WebIndexer as a crawler so its module failures are filtered from browser errors and automated traffic can be excluded from vitals",
 					"symbols": [
 						"BEACON_SDK_VERSION"

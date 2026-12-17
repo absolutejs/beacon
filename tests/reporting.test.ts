@@ -204,3 +204,36 @@ test.each(["legacy", "reporting-api", "disabled"] as const)(
     }
   },
 );
+
+test("CSP reports retain the directive and blocked origin without signed URLs, code or nonces", () => {
+  for (const delivery of ["observer", "reporting-api"] as const) {
+    const event = browserReportEvent(
+      {
+        ...report(),
+        type: "csp-violation",
+        body: {
+          effectiveDirective: "media-src",
+          disposition: "report",
+          lineNumber: 7,
+          blockedURL:
+            "https://user:private@storage.test/private.webm?X-Amz-Signature=private",
+          sourceFile: "https://app.test/static.js?private#private",
+          originalPolicy: "nonce-private",
+          sample: "private",
+          referrer: "https://private",
+          documentURL: "https://app.test/?private",
+          "blocked-uri": "data:text/plain,private",
+        },
+      },
+      { delivery },
+    );
+    expect(event?.extra?.reportBody).toMatchObject({
+      effectiveDirective: "media-src",
+      blockedURL: "https://storage.test",
+      sourceFile: "https://app.test/static.js",
+      disposition: "report",
+      lineNumber: 7,
+    });
+    expect(JSON.stringify(event)).not.toContain("private");
+  }
+});

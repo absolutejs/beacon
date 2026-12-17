@@ -64,6 +64,57 @@ const isExtensionSource = (value: unknown): boolean => {
   }
 };
 
+// CSP deliveries can contain signed upload/recording URLs, inline code and
+// the entire nonce-bearing policy. Retain only bounded diagnostic fields.
+const cspBody = (raw: Record<string, unknown>): Record<string, unknown> => {
+  const body: Record<string, unknown> = {};
+  for (const key of ["lineNumber", "columnNumber", "statusCode"]) {
+    if (typeof raw[key] === "number" && Number.isSafeInteger(raw[key]))
+      body[key] = raw[key];
+  }
+  for (const key of [
+    "effectiveDirective",
+    "violatedDirective",
+    "effective-directive",
+    "violated-directive",
+    "disposition",
+  ]) {
+    const value = text(raw[key]);
+    if (value && /^[a-z][a-z0-9-]{0,63}$/i.test(value)) body[key] = value;
+  }
+  for (const key of [
+    "blockedURL",
+    "blocked-uri",
+    "sourceFile",
+    "source-file",
+  ]) {
+    const value = text(raw[key], 2048);
+    if (!value) continue;
+    if (
+      /^(inline|eval|wasm-eval|trusted-types-policy|trusted-types-sink|blob|data)$/i.test(
+        value,
+      )
+    ) {
+      body[key] = value;
+      continue;
+    }
+    try {
+      const url = new URL(value, "https://errors.invalid");
+      if (!["http:", "https:"].includes(url.protocol)) {
+        body[key] = url.protocol;
+        continue;
+      }
+      const origin = url.origin === "https://errors.invalid" ? "" : url.origin;
+      body[key] = key.startsWith("source")
+        ? origin + url.pathname
+        : origin || "self";
+    } catch {
+      // Invalid input is never safe to echo.
+    }
+  }
+  return body;
+};
+
 export const browserReportEvent = (
   value: unknown,
   context: BrowserReportContext = {},
@@ -80,10 +131,11 @@ export const browserReportEvent = (
     if (typeof serialize === "function")
       rawBody = Reflect.apply(serialize, rawBody, []);
   }
-  const body =
+  const fields =
     rawBody !== null && typeof rawBody === "object" && !Array.isArray(rawBody)
       ? (rawBody as Record<string, unknown>)
       : {};
+  const body = type === "csp-violation" ? cspBody(fields) : fields;
   if (
     ["deprecation", "intervention", "permissions-policy-violation"].includes(
       type,
