@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.54";
+export const BEACON_SDK_VERSION = "0.7.0-beta.55";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -1736,6 +1736,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   const AUTH_FAILURE_STORM_DEFAULT_WINDOW_MS = 30000;
   const REQUEST_STORM_DEFAULT_COUNT = 15;
   const REQUEST_STORM_DEFAULT_WINDOW_MS = 10000;
+  const PARALLEL_CLOSE_MS = 100;
   const SOCKET_FLAP_CYCLES = 4;
   const SOCKET_FLAP_WINDOW_MS = 60000;
   const SSE_FLAP_DEFAULT_COUNT = 4;
@@ -7356,6 +7357,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       Array<{
         at: number;
         code: number | null;
+        openWatermark: number;
+        parallelCloseCount: number;
         connectionAgeMs: number;
         connectionId: number;
         opened: boolean;
@@ -7363,6 +7366,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       }>
     >();
     let connectionSequence = 0;
+    let openSequence = 0;
     const reportedSockets = new Set<string>();
     /* Each kind of close (endpoint and code) is reported at most once a
      * minute, with how many happened since its last report: once per page
@@ -7406,10 +7410,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         const connectionId = ++connectionSequence;
         const createdAt = Date.now();
         let opened = false;
+        let openOrder = 0;
         socket.addEventListener(
           "open",
           () => {
             opened = true;
+            openOrder = ++openSequence;
           },
           { once: true },
         );
@@ -7487,8 +7493,24 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           const closes = (closesByUrl.get(label) ?? []).filter(
             (close) => now - close.at < SOCKET_FLAP_WINDOW_MS,
           );
+          // Only sockets already open when this interruption began can
+          // share it. Even an instant retry is a separate cycle.
+          const parallel =
+            opened &&
+            closes.find(
+              (prior) =>
+                prior.opened &&
+                openOrder <= prior.openWatermark &&
+                now - prior.at <= PARALLEL_CLOSE_MS,
+            );
+          if (parallel) {
+            parallel.parallelCloseCount += 1;
+            return;
+          }
           closes.push({
             at: now,
+            openWatermark: openSequence,
+            parallelCloseCount: 0,
             connectionAgeMs: Math.max(0, now - createdAt),
             connectionId,
             opened,
@@ -7522,6 +7544,9 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
               closeSamples: closes.map((close) => ({
                 ageMs: now - close.at,
                 code: close.code,
+                ...(close.parallelCloseCount
+                  ? { parallelCloseCount: close.parallelCloseCount }
+                  : {}),
                 connectionAgeMs: close.connectionAgeMs,
                 connectionId: close.connectionId,
                 opened: close.opened,

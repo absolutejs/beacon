@@ -196,7 +196,7 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   controls (leaked scrims/z-index bugs, skipped while a dialog is open),
   invisible headings, controls, and semantic prose (fg composites to its
   background — theme-token bugs),
-  stalled `EventSource` streams, WebSocket connect/close flapping, request
+  stalled `EventSource` streams, WebSocket connect/close flapping (parallel sockets already open at the same endpoint and lost within 100 ms count as one interruption), request
   storms (one endpoint hammered in seconds), reload loops, stale releases (a
   service worker serving a build older than one this browser already ran),
   required font-face load failures (excluding intentional optional fallback),

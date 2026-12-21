@@ -6296,6 +6296,53 @@ describe("ambient watchdog signals", () => {
     window.EventSource = original;
   });
 
+  test("counts simultaneous open socket losses once but counts immediate retries", async () => {
+    class FakeWebSocket extends EventTarget {
+      url: string;
+      constructor(url: string | URL) {
+        super();
+        this.url = String(url);
+      }
+      close(): void {}
+      serverClose(): void {
+        this.dispatchEvent(
+          new CloseEvent("close", { code: 1006, wasClean: false }),
+        );
+      }
+    }
+    const original = window.WebSocket;
+    window.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+    const { beacon, sent } = makeWatchdogBeacon({
+      signals: {
+        layoutOverflowSettleMs: 0,
+        recoverableSockets: ["/sync/ws"],
+      },
+    });
+    const open = () => {
+      const socket = new window.WebSocket("wss://app.test/sync/ws");
+      socket.dispatchEvent(new Event("open"));
+      return socket as unknown as FakeWebSocket;
+    };
+    const siblings = Array.from({ length: 4 }, open);
+    for (const socket of siblings) socket.serverClose();
+    open().serverClose();
+    open().serverClose();
+    await beacon.flush();
+    expect(signalsSent(sent, "socket_flapping")).toHaveLength(0);
+    open().serverClose();
+    await beacon.flush();
+    const events = signalsSent(sent, "socket_flapping");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra?.closeSamples).toMatchObject([
+      { connectionId: 1, parallelCloseCount: 3 },
+      { connectionId: 5 },
+      { connectionId: 6 },
+      { connectionId: 7 },
+    ]);
+    await beacon.close();
+    window.WebSocket = original;
+  });
+
   test("reports websocket connect/close churn as flapping", async () => {
     class FakeWebSocket extends EventTarget {
       url: string;
