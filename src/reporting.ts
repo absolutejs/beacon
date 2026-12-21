@@ -1,4 +1,5 @@
 /** Convert browser Reporting API deliveries into the normal Beacon envelope. */
+import { identityDigest } from "./identity";
 import { cspExtensionScheme } from "./cspExtension";
 import { BEACON_SIGNAL } from "./contracts";
 import type { BeaconEvent } from "./index";
@@ -39,6 +40,70 @@ const reportIdentity = (type: string, body: Record<string, unknown>): string =>
   text(body["violated-directive"]) ??
   text(body.reason) ??
   type;
+
+/** Shared by native reports, live signals and ingestion of cached clients.
+ * Only replace default groups. Keep extension attribution tied to the source.
+ * Use a compact identity because ingest truncates keys at 200 characters. */
+export const cspDestinationGroup = (
+  tags: Record<string, unknown>,
+  groupingKey: unknown,
+  blockedURL?: unknown,
+) => {
+  const live = tags.signal === BEACON_SIGNAL.CSP_VIOLATION;
+  if (!live && tags.reportType !== "csp-violation") return;
+  const rawDirective = live ? tags.directive : tags.reportIdentity;
+  if (
+    typeof rawDirective !== "string" ||
+    !/^[a-z][a-z0-9-]{0,63}$/iu.test(rawDirective)
+  )
+    return;
+  const raw = live ? tags.blockedUri : blockedURL;
+  if (typeof raw !== "string" || !/^(?:https?|wss?):\/\//iu.test(raw)) return;
+  let origin: string;
+  try {
+    origin = new URL(raw).origin;
+  } catch {
+    return;
+  }
+  if (origin === "null" || origin.length > 300) return;
+  const directive = rawDirective.toLowerCase();
+  const extension =
+    tags.reportSource === "extension" || !!cspExtensionScheme(tags.sourceFile);
+  const prefix =
+    "browser-report:csp-violation:" +
+    (extension ? "extension:" : "") +
+    directive;
+  const mode =
+    tags.disposition === "enforce" || tags.disposition === "report"
+      ? tags.disposition
+      : "unknown";
+  const key = prefix + ":" + mode + ":" + identityDigest(origin);
+  const defaultKey =
+    groupingKey === undefined ||
+    groupingKey === key ||
+    (live
+      ? typeof groupingKey === "string" &&
+        /^beacon-signal:csp_violation:[a-f0-9]{16}$/u.test(groupingKey)
+      : groupingKey === prefix ||
+        groupingKey === "browser-report:csp-violation:" + directive);
+  const label = extension
+    ? "Browser extension CSP report"
+    : "Browser report — csp-violation";
+  const safeTags: Record<string, string> = {
+    blockedSource: origin,
+    disposition: mode,
+  };
+  if (live) safeTags.blockedUri = origin;
+  return {
+    ...(defaultKey
+      ? {
+          groupingKey: key,
+          message: label + " " + directive + " — " + mode + " — " + origin,
+        }
+      : {}),
+    tags: safeTags,
+  };
+};
 
 const reportPath = (value: unknown): string => {
   if (typeof value !== "string") return "unknown";
@@ -106,7 +171,7 @@ const cspBody = (raw: Record<string, unknown>): Record<string, unknown> => {
     }
     try {
       const url = new URL(value, "https://errors.invalid");
-      if (!["http:", "https:"].includes(url.protocol)) {
+      if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) {
         body[key] = url.protocol;
         continue;
       }
@@ -200,7 +265,7 @@ export const browserReportEvent = (
     safeSourceFile = sourceFile?.replace(/[?#].*$/u, "");
   }
 
-  return {
+  const event: BeaconEvent = {
     at: Math.max(0, receivedAt - age),
     extra: {
       reportBody: {
@@ -255,4 +320,13 @@ export const browserReportEvent = (
       sourcePath: path,
     },
   };
+  if (type !== "csp-violation" || !event.tags) return event;
+  const group = cspDestinationGroup(
+    { ...event.tags, disposition: body.disposition },
+    event.groupingKey,
+    body.blockedURL ?? body["blocked-uri"],
+  );
+  return group
+    ? { ...event, ...group, tags: { ...event.tags, ...group.tags } }
+    : event;
 };

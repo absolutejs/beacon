@@ -4386,6 +4386,65 @@ describe("ambient watchdog signals", () => {
     expect(JSON.stringify(events)).not.toContain("private");
   });
 
+  test("live connection blocks and native deliveries share a destination without signed paths", async () => {
+    const { beacon, sent } = makeWatchdogBeacon();
+    const { browserReportEvent } = await import("../src/reporting");
+    const urls = [
+      "https://user:private@upload.test/private?token=private",
+      "https://upload.test/second",
+      "https://ads.test/pixel",
+    ];
+    for (const blockedURI of urls) {
+      const event = new Event("securitypolicyviolation");
+      Object.assign(event, {
+        blockedURI,
+        disposition: "enforce",
+        effectiveDirective: "connect-src",
+        sourceFile: "https://app.test/site.js",
+      });
+      document.dispatchEvent(event);
+    }
+    await beacon.flush();
+    const events = signalsSent(sent, "csp_violation");
+    const native = browserReportEvent({
+      type: "csp-violation",
+      url: "https://app.test/",
+      body: {
+        blockedURL: "https://upload.test",
+        disposition: "enforce",
+        effectiveDirective: "connect-src",
+      },
+    });
+    expect(new Set(events.map((e) => e.groupingKey)).size).toBe(2);
+    expect(events[0]?.groupingKey).toBe(native?.groupingKey);
+    expect(events[0]?.tags?.blockedUri).toBe("https://upload.test/");
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
+  test("a host can classify a CSP resource before its URL is reduced to the origin", async () => {
+    const { beacon, sent } = makeWatchdogBeacon({
+      beforeSend: (event) =>
+        event.tags?.blockedUri === "https://cdn.test/private.css"
+          ? { ...event, groupingKey: "custom-style", message: "Custom style" }
+          : event,
+    });
+    const event = new Event("securitypolicyviolation");
+    Object.assign(event, {
+      blockedURI: "https://cdn.test/private.css",
+      disposition: "enforce",
+      effectiveDirective: "style-src-elem",
+    });
+    document.dispatchEvent(event);
+    await beacon.flush();
+    const events = signalsSent(sent, "csp_violation");
+    expect(events[0]).toMatchObject({
+      groupingKey: "custom-style",
+      message: "Custom style",
+      tags: { blockedSource: "https://cdn.test" },
+    });
+    expect(JSON.stringify(events)).not.toContain("private.css");
+  });
+
   test("reports enforced CSP violations without reporting report-only policy", async () => {
     const { beacon, sent } = makeWatchdogBeacon();
     const reportOnly = new Event("securitypolicyviolation");
@@ -4412,7 +4471,8 @@ describe("ambient watchdog signals", () => {
     const events = signalsSent(sent, "csp_violation");
     expect(events).toHaveLength(1);
     expect(events[0]?.tags).toMatchObject({
-      blockedUri: "https://cdn.test/app.js",
+      blockedUri: "https://cdn.test/",
+      blockedSource: "https://cdn.test",
       directive: "script-src-elem",
       disposition: "enforce",
       sourceFile: "https://app.test/index.js",

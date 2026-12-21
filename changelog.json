@@ -5,6 +5,22 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Group CSP network reports by directive, enforcement mode and blocked origin across live and native deliveries",
+					"symbols": [
+						"cspDestinationGroup",
+						"browserReportEvent",
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.49"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Share a host release check and preserve fetch correlation when retries own terminal alerts",
 					"symbols": [

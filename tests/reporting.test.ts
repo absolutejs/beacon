@@ -301,3 +301,59 @@ test("a web script or an unknown source keeps its CSP group even if the blocked 
     expect(JSON.stringify(event)).not.toContain("private");
   }
 });
+
+test("CSP network groups follow the destination and policy mode across routes and deliveries", () => {
+  const group = (
+    url: string,
+    disposition = "enforce",
+    directive = "connect-src",
+    sourceFile = "/app.js",
+    legacy = false,
+  ) =>
+    browserReportEvent(
+      {
+        type: "csp-violation",
+        url: legacy ? "https://app.test/other" : "https://app.test/home",
+        body: {
+          [legacy ? "blocked-uri" : "blockedURL"]: url,
+          [legacy ? "effective-directive" : "effectiveDirective"]: directive,
+          sourceFile,
+          disposition,
+        },
+      },
+      { delivery: legacy ? "observer" : "reporting-api" },
+    );
+  const origin = "https://upload.test";
+  const event = group(
+    "https://private:private@UPLOAD.test:443/private?token=private#private",
+  );
+  expect(event?.tags).toMatchObject({
+    blockedSource: origin,
+    disposition: "enforce",
+  });
+  expect(event?.message).toContain(
+    "connect-src — enforce — https://upload.test",
+  );
+  expect(JSON.stringify(event)).not.toContain("private");
+  expect(
+    group(origin + "/other", "enforce", "connect-src", "/second.js", true)
+      ?.groupingKey,
+  ).toBe(event?.groupingKey);
+  const keys = [
+    event,
+    group("https://ads.test"),
+    group(origin, "report"),
+    group(origin, "unknown"),
+    group(origin, "enforce", "media-src"),
+    group(origin, "enforce", "connect-src", "chrome-extension"),
+    group("https://upload.test:8080"),
+    group("wss://upload.test/path"),
+    group("wss://other.test/query"),
+    group("http://upload.test"),
+  ].map((e) => e?.groupingKey);
+  expect(new Set(keys).size).toBe(keys.length);
+  const prefix = "https://" + ("a".repeat(54) + ".").repeat(4);
+  const long = group(prefix + "one.test")?.groupingKey;
+  expect(long?.length).toBeLessThanOrEqual(200);
+  expect(group(prefix + "two.test")?.groupingKey).not.toBe(long);
+});

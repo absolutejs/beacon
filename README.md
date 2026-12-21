@@ -264,6 +264,16 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   browser-API rejection while preserving normal promise behavior. Crash reports
   require the server-side Reporting API receiver in `@absolutejs/errors` because
   the page cannot execute after its browser process crashes.
+- **CSP destinations** — For HTTP(S) and WebSocket targets, native reports
+  and live policy events share an issue per directive, enforcement mode,
+  blocked origin and extension attribution. Paths, credentials, query strings,
+  ports with default values and page routes do not create separate issues.
+  Host classifiers in `beforeSend` can inspect the original live resource
+  and override its group. The outgoing blocked destination retains only its
+  origin. Non-network reports such as inline scripts keep their existing keys.
+  Server adapters handling cached clients can apply `cspDestinationGroup`
+  from `@absolutejs/beacon/reporting` to the tags, original grouping key
+  and native blocked URL. Merge its tags with the existing event tags.
 - **CSP source attribution** — Extension source schemes and bare browser
   extension markers get a separate CSP group with `reportSource=extension`.
   Beacon retains the scheme and drops extension IDs and file paths. An explicit

@@ -1,5 +1,6 @@
 import { cspExtensionScheme } from "./cspExtension";
-import { browserReportEvent } from "./reporting";
+import { browserReportEvent, cspDestinationGroup } from "./reporting";
+import { identityDigest } from "./identity";
 import { observePageLifecycle } from "./pageLifecycle";
 import { describeRejection } from "./rejection";
 /**
@@ -40,7 +41,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.48";
+export const BEACON_SDK_VERSION = "0.7.0-beta.49";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -1301,15 +1302,6 @@ const normalizeSignalIdentityPart = (value: string): string =>
     .slice(0, SIGNAL_IDENTITY_PART_MAX);
 
 const SIGNAL_IDENTITY_PART_MAX = 160;
-const stableIdentityHash = (value: string, seed: number): string => {
-  let hash = seed;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-};
-
 const signalGroupingKey = (
   signalTags: BeaconTags & { signal: BeaconSignal },
 ): string => {
@@ -1323,9 +1315,7 @@ const signalGroupingKey = (
           `${key}=${normalizeSignalIdentityPart(String(value))}`,
       ),
   ].join("|");
-  const hash =
-    stableIdentityHash(identity, 0x811c9dc5) +
-    stableIdentityHash(identity, 0x9e3779b9);
+  const hash = identityDigest(identity);
   return `beacon-signal:${signalTags.signal}:${hash}`;
 };
 
@@ -2120,9 +2110,17 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       options.beforeSend !== undefined
         ? options.beforeSend(enriched)
         : enriched;
-    return customized === null || !redact
-      ? customized
-      : redactBeaconEvent(customized);
+    if (customized === null) return null;
+    // Let a host classify a specific resource in beforeSend first. Transport
+    // and storage only need its origin, regardless of general redaction settings.
+    const group =
+      customized.tags?.signal === BEACON_SIGNAL.CSP_VIOLATION
+        ? cspDestinationGroup(customized.tags, customized.groupingKey)
+        : undefined;
+    const grouped = group
+      ? { ...customized, ...group, tags: { ...customized.tags, ...group.tags } }
+      : customized;
+    return redact ? redactBeaconEvent(grouped) : grouped;
   };
 
   const push = (event: BeaconEvent): void => {
