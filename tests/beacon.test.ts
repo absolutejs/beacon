@@ -4591,6 +4591,11 @@ describe("ambient watchdog signals", () => {
         scriptDurationMs: "0",
         stallCount: "3",
       });
+      expect(events[0]?.extra?.stallFrames).toMatchObject([
+        { durationMs: 210, scriptCount: 0, startTimeMs: 0 },
+        { durationMs: 240, scriptCount: 0, startTimeMs: 1000 },
+        { durationMs: 280, scriptCount: 0, startTimeMs: 2000 },
+      ]);
       durations = [810, 820, 830];
       const second = makeWatchdogBeacon();
       await second.beacon.flush();
@@ -4654,7 +4659,17 @@ describe("ambient watchdog signals", () => {
                         },
                         { duration: 80 },
                       ]
-                    : [],
+                    : [
+                        {
+                          duration: 70 + index,
+                          sourceURL:
+                            index === 0
+                              ? "https://app.example/assets/early.js?token=hidden"
+                              : "data:text/javascript,private-code",
+                          sourceCharPosition: 123,
+                          invoker: "private-button",
+                        },
+                      ],
                 startTime: index * 1_000,
                 styleAndLayoutStart: index === 2 ? 2_470 : 0,
               })) as unknown as PerformanceEntry[],
@@ -4702,6 +4717,27 @@ describe("ambient watchdog signals", () => {
         },
         { durationMs: 80 },
       ]);
+      expect(event?.extra?.stallFrames).toMatchObject([
+        {
+          blockingDurationMs: 210,
+          longestScriptMs: 70,
+          scriptSource: "/assets/early.js",
+          sourceCharPosition: 123,
+        },
+        { blockingDurationMs: 230, longestScriptMs: 71 },
+        {
+          blockingDurationMs: 480,
+          durationMs: 540,
+          scriptDurationMs: 340,
+          longestScriptMs: 260,
+          renderDurationMs: 140,
+          styleAndLayoutDurationMs: 70,
+          scriptSource: "/assets/profile.a1b2c3d4.js",
+        },
+      ]);
+      expect(JSON.stringify(event?.extra?.stallFrames)).not.toMatch(
+        /token|private|hidden|secret/u,
+      );
       assetName = "profile.z9y8x7w6.js";
       primaryScriptDuration = 410;
       const second = makeWatchdogBeacon();

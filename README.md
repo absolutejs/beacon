@@ -174,6 +174,11 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   near-touch reports, while true overlaps remain visible. Use
   `data-beacon-scan="allow"` only when the whole subtree must be exempt from
   every visual scan.
+- **Main-thread stalls** include up to five qualifying frames from the
+  detection window in `extra.stallFrames`. Each includes blocking and
+  script timings and, when available, render time, a script asset path,
+  source offset and wall-clock start. The triggering frame keeps its
+  detailed script list. Browser attribution can cover just part of a frame.
 - **Layout diagnostics** — Covered or colliding controls include layout
   viewport dimensions and document scroll offsets in `extra.layout`.
   On supporting browsers, `visualViewport` adds visible size, offsets and

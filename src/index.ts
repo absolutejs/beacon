@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.52";
+export const BEACON_SDK_VERSION = "0.7.0-beta.53";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -3068,6 +3068,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const stallWindowMs =
       signals.mainThreadStallWindowMs ?? MAIN_THREAD_STALL_DEFAULT_WINDOW_MS;
     let stallTimes: number[] = [];
+    // Limit retained attribution independently of the configurable threshold.
+    const frameLimit = 5;
+    let stallFrames: Array<{
+      startTimeMs: number;
+      [field: string]: number | string | undefined;
+    }> = [];
     let reported = false;
     try {
       const observer = new PerformanceObserver((list) => {
@@ -3106,12 +3112,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             (at) => entryAt >= at && entryAt - at < stallWindowMs,
           );
           stallTimes.push(entryAt);
-          if (stallTimes.length < stallCount) continue;
-          reported = true;
-          const scriptsByDuration = [...(animationFrame.scripts ?? [])].sort(
-            (left, right) => (right.duration ?? 0) - (left.duration ?? 0),
+          const scripts = animationFrame.scripts ?? [];
+          const script = scripts.reduce<(typeof scripts)[number] | undefined>(
+            (largest, current) =>
+              !largest || (current.duration ?? 0) > (largest.duration ?? 0)
+                ? current
+                : largest,
+            undefined,
           );
-          const script = scriptsByDuration[0];
           const frameEnd = entry.startTime + entry.duration;
           const renderDuration =
             animationFrame.renderStart === undefined ||
@@ -3126,6 +3134,60 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           const scriptDuration = (animationFrame.scripts ?? []).reduce(
             (total, timing) => total + (timing.duration ?? 0),
             0,
+          );
+          // Keep the preceding frames useful even when a different script
+          // triggered the threshold. Exclude event targets, labels and URL queries.
+          const source = script?.sourceURL;
+          const asset =
+            source && /^(?:https?:\/\/|\/)/iu.test(source)
+              ? shortUrl(source).split(/[?#]/u)[0]
+              : undefined;
+          stallFrames = stallFrames.filter(
+            (frame) =>
+              entryAt >= frame.startTimeMs &&
+              entryAt - frame.startTimeMs < stallWindowMs,
+          );
+          stallFrames.push({
+            startTimeMs: entryAt,
+            durationMs: Math.round(entry.duration),
+            blockingDurationMs: Math.round(blockingDuration),
+            scriptCount: scripts.length,
+            scriptDurationMs: Math.round(scriptDuration),
+            ...(renderDuration === undefined
+              ? {}
+              : { renderDurationMs: Math.round(renderDuration) }),
+            ...(styleAndLayoutDuration === undefined
+              ? {}
+              : {
+                  styleAndLayoutDurationMs: Math.round(styleAndLayoutDuration),
+                }),
+            ...(script
+              ? {
+                  longestScriptMs: Math.round(script.duration ?? 0),
+                  ...(script.sourceCharPosition === undefined
+                    ? {}
+                    : { sourceCharPosition: script.sourceCharPosition }),
+                  ...(script.forcedStyleAndLayoutDuration === undefined
+                    ? {}
+                    : {
+                        forcedStyleAndLayoutMs: Math.round(
+                          script.forcedStyleAndLayoutDuration,
+                        ),
+                      }),
+                  ...(asset && /\.[cm]?js$/iu.test(asset)
+                    ? { scriptSource: asset.slice(-180) }
+                    : {}),
+                  ...(script.invokerType
+                    ? { invokerType: script.invokerType.slice(0, 40) }
+                    : {}),
+                }
+              : {}),
+          });
+          if (stallFrames.length > frameLimit) stallFrames.shift();
+          if (stallTimes.length < stallCount) continue;
+          reported = true;
+          const scriptsByDuration = [...scripts].sort(
+            (left, right) => (right.duration ?? 0) - (left.duration ?? 0),
           );
           const scriptTimings = scriptsByDuration.slice(0, 5).map((timing) => ({
             durationMs: Math.round(timing.duration ?? 0),
@@ -3241,7 +3303,21 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
               windowMs: String(stallWindowMs),
             },
             undefined,
-            scriptTimings.length === 0 ? undefined : { scriptTimings },
+            {
+              ...(scriptTimings.length === 0 ? {} : { scriptTimings }),
+              stallFrames: stallFrames.map((frame) => ({
+                ...frame,
+                startTimeMs: Math.round(frame.startTimeMs),
+                // Correlate buffered entries with replay wall-clock timestamps.
+                ...(Number.isFinite(performance.timeOrigin)
+                  ? {
+                      at: Math.round(
+                        performance.timeOrigin + frame.startTimeMs,
+                      ),
+                    }
+                  : {}),
+              })),
+            },
           );
           break;
         }
