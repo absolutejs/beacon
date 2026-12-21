@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Layout shift context distinguishes html and body attribute changes with bounded before and after flags for visibility, dark class and browser translation markers without recording raw attributes",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.58"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "Undelivered events are resent rather than dropped. A batch whose transport rejects goes back on the queue ahead of newer events (bounded by maxQueuedEvents, default 10 × maxBatch) and is resent after a backoff that starts at flushIntervalMs and doubles to 60 s; an unload-time flush always tries. Each event gets a random id, so @absolutejs/errors 0.12.6+ skips a batch resent after a lost reply (older endpoints ignore it). The default transport now rejects on a network failure, a 10 s timeout, 5xx, 408 or 429; any other 4xx is a refusal and is not resent. close() reports a final delivery that fails",
 					"symbols": [
