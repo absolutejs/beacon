@@ -5,6 +5,21 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Separate in-app route visits and configured query selectors in reload detection and report reload and redirect counts",
+					"symbols": [
+						"createBeacon",
+						"BeaconSignals",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.52"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Record visual viewport and scroll container geometry for covered or colliding controls",
 					"symbols": [

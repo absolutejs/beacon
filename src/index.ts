@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.51";
+export const BEACON_SDK_VERSION = "0.7.0-beta.52";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -328,6 +328,9 @@ export type BeaconSignals = {
   /** Several full page loads within a minute — a crash or reload loop.
    *  Default true. */
   reloadLoops?: boolean;
+  /** Opt in to stable, non-sensitive query keys that distinguish pages at
+   * an exact pathname. Only a local comparison digest is retained. */
+  reloadRouteQueryKeys?: Readonly<Record<string, readonly string[]>>;
   /** SPA navigations accepted by a router but never settled. Default true. */
   stalledNavigations?: boolean;
   /** The same endpoint hit `requestStormCount` times inside
@@ -1245,6 +1248,8 @@ const VOLATILE_SIGNAL_TAGS = new Set([
   "interactionAgeMs",
   "lastFocused",
   "loadCount",
+  "redirectedLoadCount",
+  "reloadCount",
   "layoutShiftBuffered",
   "layoutShiftObservedAtMs",
   "layoutShiftObserverStartedAtMs",
@@ -7841,6 +7846,34 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     );
   }
 
+  // Only stable, explicitly designated route selectors affect the streak.
+  // Tracking codes, cache busters and arbitrary query values must not hide
+  // real reloads. Keep the comparison key out of events and breadcrumbs.
+  const reloadRoute = (href: string): string => {
+    const path = shortUrl(href);
+    const keys = signals?.reloadRouteQueryKeys?.[path];
+    if (!keys?.length) return path;
+    const params = new URL(href).searchParams;
+    const selected = keys
+      .filter((key) => params.has(key))
+      .map((key) => [key, params.getAll(key)]);
+    return selected.length
+      ? path + "?" + identityDigest(JSON.stringify(selected))
+      : path;
+  };
+  const breakReloadStreak = (from?: string) => {
+    if (signals === null || signals.reloadLoops === false) return;
+    try {
+      if (
+        from !== undefined &&
+        reloadRoute(from) === reloadRoute(location.href)
+      )
+        return;
+      sessionStorage.removeItem(RELOAD_LOOP_STORAGE_KEY);
+    } catch {
+      // Storage restrictions must never interfere with the router.
+    }
+  };
   // Reload loop: several uninterrupted same-route document loads inside a
   // minute — a crash loop, redirect bounce, or a user mashing refresh against
   // a broken page. A different app route breaks the streak. So does a fresh
@@ -7854,22 +7887,32 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     try {
       const navigation = performance.getEntriesByType("navigation")[0] as
         PerformanceNavigationTiming | undefined;
-      if (navigation?.type !== "back_forward") {
+      if (navigation?.type === "back_forward") {
+        breakReloadStreak();
+      } else {
         const now = Date.now();
         // Storage stays in this browser tab and is never transported. Keep the
         // exact pathname here so rapidly opening several entity-detail pages
         // does not look like repeated loads after privacy fingerprinting turns
         // every UUID into `:id`. The emitted message/grouping below remains
         // normalized and privacy-safe.
-        const route = shortUrl(location.href);
+        const route = reloadRoute(location.href);
         const raw = sessionStorage.getItem(RELOAD_LOOP_STORAGE_KEY);
         const parsed: unknown = raw === null ? [] : JSON.parse(raw);
         let history = (Array.isArray(parsed) ? parsed : []).filter(
-          (entry): entry is { at: number; route: string } =>
+          (
+            entry,
+          ): entry is {
+            at: number;
+            route: string;
+            reload?: boolean;
+            redirected?: boolean;
+          } =>
             entry !== null &&
             typeof entry === "object" &&
             typeof (entry as { at?: unknown }).at === "number" &&
             typeof (entry as { route?: unknown }).route === "string" &&
+            (entry as { at: number }).at <= now &&
             now - (entry as { at: number }).at < RELOAD_LOOP_WINDOW_MS,
         );
 
@@ -7908,7 +7951,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           history = [];
           entryKind = "service-worker-update";
         }
-        if (document.referrer !== "") {
+        if (document.referrer !== "" && navigation?.type !== "reload") {
           const referrer = new URL(document.referrer, location.href);
           if (referrer.origin !== location.origin) {
             // Authentication providers, payment providers, search results, and
@@ -7919,7 +7962,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           }
         }
 
-        history.push({ at: now, route });
+        history.push({
+          at: now,
+          route,
+          ...(navigation?.type === "reload" ? { reload: true } : {}),
+          ...(navigation?.redirectCount ? { redirected: true } : {}),
+        });
         sessionStorage.setItem(
           RELOAD_LOOP_STORAGE_KEY,
           JSON.stringify(history),
@@ -7932,13 +7980,20 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         // Emit once when a streak crosses the threshold. Continuing loops do
         // not create one duplicate issue event per subsequent document load.
         if (loadCount === RELOAD_LOOP_COUNT) {
-          const firstLoad = history.at(-loadCount)?.at ?? now;
+          const streak = history.slice(-loadCount);
+          const firstLoad = streak[0]?.at ?? now;
           emitSignal(
             `Reload loop — repeated page loads within a minute — ${shortUrl(location.href)}`,
             {
               currentRelease: options.release ?? "unknown",
               entryKind,
               loadCount: String(loadCount),
+              reloadCount: String(
+                streak.filter((entry) => entry.reload === true).length,
+              ),
+              redirectedLoadCount: String(
+                streak.filter((entry) => entry.redirected === true).length,
+              ),
               navigationType: navigation?.type ?? "unknown",
               serviceWorkerControlled: String(
                 navigator.serviceWorker?.controller !== null &&
@@ -8479,6 +8534,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       from: string,
       type: "popstate" | "pushState" | "replaceState",
     ): void => {
+      // A virtual page visit also interrupts a run of full document loads.
+      breakReloadStreak(from);
       addBreadcrumb({
         message: `navigate ${location.pathname}${location.search}`,
         type: "navigation",
@@ -8568,6 +8625,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   const onPageShow = (event: PageTransitionEvent): void => {
     pageLifecycleEnding = false;
     pageRestoredAt = event.persisted ? Date.now() : undefined;
+    if (event.persisted) breakReloadStreak();
   };
   const onVisibilityChange = (): void => {
     if (document.visibilityState === "hidden") void flush(true);

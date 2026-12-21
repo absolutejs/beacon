@@ -196,8 +196,16 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   frustration (identical resubmits / repeated native-validation failures).
   Each is individually toggleable on `signals`, deduped, capped, and exempts
   `data-beacon-scan="allow"` subtrees where a DOM scan is involved.
-  Reload loops require repeated loads of the same normalized route; ordinary
-  navigation across several pages does not qualify. Occlusion scans exclude
+  Reload loops require four consecutive document loads of the same route in
+  one minute. When history instrumentation is enabled, visiting another
+  route through the History API interrupts the streak. History restoration
+  also clears it. Set `signals.reloadRouteQueryKeys` to a map such as
+  `{ "/reports": ["report"] }` for pages selected by a stable query parameter.
+  Use only non-sensitive selectors. The comparison digest stays in session
+  storage. Other parameters, such as timestamps, do not split the streak.
+  The warning includes counts of browser reloads and loads with observable
+  redirects. The browser can omit redirects across origins.
+  Occlusion scans exclude
   hidden, inert, transparent, and pointer-disabled control subtrees.
   Applications can also configure `releaseProbe` to compare a long-lived page's
   embedded release with a same-origin server endpoint. When a host already

@@ -7046,6 +7046,132 @@ describe("ambient watchdog signals", () => {
     sessionStorage.removeItem("beacon:reload-history-v4");
   });
 
+  test("an intervening SPA page breaks the streak, same-page state changes do not", async () => {
+    const original = location.href;
+    location.href = "https://app.test/current";
+    const key = "beacon:reload-history-v4";
+    const { beacon } = makeWatchdogBeacon({
+      instrument: { ...ALL_OFF, history: true },
+    });
+    try {
+      const stored = sessionStorage.getItem(key);
+      expect(stored).not.toBeNull();
+      history.replaceState(null, "", location.pathname + "?noise=1#section");
+      expect(sessionStorage.getItem(key)).toBe(stored);
+      history.pushState(null, "", "/another-screen");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      sessionStorage.setItem(key, stored!);
+      history.replaceState(null, "", "/current");
+      expect(sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      await beacon.close();
+      location.href = original;
+    }
+  });
+
+  test("compares only opted-in selectors locally and still catches a repeating destination", async () => {
+    const original = location.href;
+    location.href = "https://app.test/current";
+    const key = "beacon:reload-history-v4";
+    const visit = async (report: string, counter: number) => {
+      history.replaceState(
+        null,
+        "",
+        "/reports?report=" + report + "&retry=" + counter,
+      );
+      const { beacon, sent } = makeWatchdogBeacon({
+        signals: { reloadRouteQueryKeys: { "/reports": ["report"] } },
+      });
+      await beacon.flush();
+      await beacon.close();
+      expect(sessionStorage.getItem(key)).not.toContain("private-value");
+      expect(JSON.stringify(sent)).not.toContain("private-value");
+      return signalsSent(sent, "reload_loop");
+    };
+    try {
+      for (let i = 0; i < 4; i++)
+        expect(await visit("private-value-" + i, i)).toHaveLength(0);
+      expect(await visit("private-value-3", 4)).toHaveLength(0);
+      expect(await visit("private-value-3", 5)).toHaveLength(0);
+      expect(await visit("private-value-3", 6)).toHaveLength(1);
+      expect(await visit("private-value-3", 7)).toHaveLength(0);
+    } finally {
+      location.href = original;
+    }
+  });
+
+  test("a selected query change in the router interrupts consecutive document loads", async () => {
+    const original = location.href;
+    location.href = "https://app.test/current";
+    const key = "beacon:reload-history-v4";
+    const { beacon } = makeWatchdogBeacon({
+      instrument: { ...ALL_OFF, history: true },
+      signals: { reloadRouteQueryKeys: { [location.pathname]: ["report"] } },
+    });
+    try {
+      history.pushState(null, "", location.pathname + "?report=another");
+      expect(sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      await beacon.close();
+      location.href = original;
+    }
+  });
+
+  test("counts reloads and observable redirects without losing reloads from an external landing", async () => {
+    const own = Object.getOwnPropertyDescriptor(
+      performance,
+      "getEntriesByType",
+    );
+    const referrer = Object.getOwnPropertyDescriptor(document, "referrer");
+    const getEntries = performance.getEntriesByType.bind(performance);
+    let attempt = 0;
+    Object.defineProperty(document, "referrer", {
+      configurable: true,
+      value: "https://outside.example.com/",
+    });
+    Object.defineProperty(performance, "getEntriesByType", {
+      configurable: true,
+      value: (type: string) =>
+        type === "navigation"
+          ? [
+              {
+                type: attempt === 0 ? "navigate" : "reload",
+                redirectCount: attempt === 0 ? 2 : 0,
+              },
+            ]
+          : getEntries(type),
+    });
+    try {
+      for (; attempt < 4; attempt++) {
+        const { beacon, sent } = makeWatchdogBeacon();
+        await beacon.flush();
+        await beacon.close();
+        const events = signalsSent(sent, "reload_loop");
+        if (attempt < 3) expect(events).toHaveLength(0);
+        else
+          expect(events[0]?.tags).toMatchObject({
+            reloadCount: "3",
+            redirectedLoadCount: "1",
+            navigationType: "reload",
+          });
+      }
+    } finally {
+      if (own) Object.defineProperty(performance, "getEntriesByType", own);
+      else Reflect.deleteProperty(performance, "getEntriesByType");
+      if (referrer) Object.defineProperty(document, "referrer", referrer);
+      else Reflect.deleteProperty(document, "referrer");
+    }
+  });
+
+  test("restoring a cached page discards the previous document streak", async () => {
+    const { beacon } = makeWatchdogBeacon();
+    const restored = new PageTransitionEvent("pageshow");
+    Object.defineProperty(restored, "persisted", { value: true });
+    window.dispatchEvent(restored);
+    expect(sessionStorage.getItem("beacon:reload-history-v4")).toBeNull();
+    await beacon.close();
+  });
+
   test("starts a new streak after an intentional same-route navigation", async () => {
     const now = Date.now();
     sessionStorage.setItem(
