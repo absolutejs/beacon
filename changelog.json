@@ -5,6 +5,22 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Share a host release check and preserve fetch correlation when retries own terminal alerts",
+					"symbols": [
+						"BeaconReleaseProbe",
+						"BeaconInstrumentation",
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.48"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Separate extension CSP reports from site violations and preserve web failures with the same blocked target",
 					"symbols": [

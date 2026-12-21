@@ -194,7 +194,11 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   navigation across several pages does not qualify. Occlusion scans exclude
   hidden, inert, transparent, and pointer-disabled control subtrees.
   Applications can also configure `releaseProbe` to compare a long-lived page's
-  embedded release with a same-origin server endpoint. After a mismatch Beacon
+  embedded release with a same-origin server endpoint. When a host already
+  checks releases, `releaseProbe.subscribe` can forward the newest release
+  and return a cleanup function. This replaces separate Beacon polling.
+  Use `instrument.isRetryManagedFetch` only for attempts whose owner reports
+  terminal failures. Request IDs and breadcrumbs remain available. After a mismatch Beacon
   reports one `stale_release`, suppresses synthetic issue signals from the
   obsolete detector bundle, and invokes `onStale` after flushing. Every event
   carries `sdkVersion` and `pageStartedAt` in `extra` for collector-side stale

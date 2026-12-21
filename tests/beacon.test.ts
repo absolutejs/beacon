@@ -7240,11 +7240,131 @@ describe("ambient watchdog signals", () => {
         newestRelease: "v2",
         staleDetection: "release-probe",
       });
-      expect(signalsSent(sent, "server_error")).toHaveLength(0);
+      expect(signalsSent(sent, "http_5xx")).toHaveLength(0);
       expect(stale).toEqual([{ currentRelease: "v1", newestRelease: "v2" }]);
       await beacon.close();
     } finally {
       window.fetch = originalFetch;
+    }
+  });
+
+  test("an external release checker replaces polling and preserves stale protection and cleanup", async () => {
+    const original = window.fetch;
+    let probes = 0;
+    let removed = 0;
+    const stale: string[] = [];
+    let notify: (candidate: string) => void = () => {};
+    window.fetch = (async () => {
+      probes++;
+      return new Response("failed", { status: 500 });
+    }) as unknown as typeof window.fetch;
+    try {
+      const { beacon, sent } = makeWatchdogBeacon({
+        instrument: { ...ALL_OFF, fetch: true },
+        release: "v1",
+        releaseProbe: {
+          endpoint: "https://app.test/version",
+          subscribe: (listen) => {
+            notify = listen;
+            listen("v1");
+            return () => {
+              removed++;
+            };
+          },
+          onStale: ({ newestRelease }) => stale.push(newestRelease),
+        },
+      });
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+      notify(" ");
+      await tick();
+      expect(probes).toBe(0);
+      expect(stale).toEqual([]);
+      await window.fetch("/api/before");
+      notify("v2");
+      notify("v3");
+      await tick();
+      await window.fetch("/api/after");
+      beacon.captureException(new Error("explicit"));
+      await beacon.close();
+      expect(stale).toEqual(["v2"]);
+      expect(removed).toBe(1);
+      expect(signalsSent(sent, "http_5xx")).toHaveLength(0);
+      expect(signalsSent(sent, "stale_release")).toHaveLength(1);
+      expect(
+        sent.flatMap((v) => v.events).some((e) => e.message === "explicit"),
+      ).toBe(true);
+    } finally {
+      window.fetch = original;
+    }
+  });
+
+  test("release subscription failure still runs the standalone probe", async () => {
+    const original = window.fetch;
+    window.fetch = (async () =>
+      Response.json({ commit: "v2" })) as unknown as typeof window.fetch;
+    try {
+      const { beacon, sent } = makeWatchdogBeacon({
+        release: "v1",
+        releaseProbe: {
+          endpoint: "https://app.test/version",
+          subscribe() {
+            throw Error("Unavailable");
+          },
+        },
+      });
+      await tick();
+      await beacon.close();
+      expect(signalsSent(sent, "stale_release")).toHaveLength(1);
+    } finally {
+      window.fetch = original;
+    }
+  });
+
+  test("managed fetch attempts retain correlation without silencing unrelated requests", async () => {
+    const original = window.fetch;
+    const originalHref = location.href;
+    location.href = "https://app.test/";
+    const ids: string[] = [];
+    const owned = new AbortController();
+    let http = false;
+    window.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      ids.push(new Headers(init?.headers).get("x-beacon-request-id") ?? "");
+      if (!http) throw new TypeError("Failed to fetch");
+      return new Response("failed", { status: 503 });
+    }) as typeof window.fetch;
+    try {
+      const { beacon, sent } = makeWatchdogBeacon({
+        instrument: {
+          ...ALL_OFF,
+          fetch: true,
+          requestCorrelation: true,
+          isRetryManagedFetch: ({ signal, url }) => {
+            if (url.endsWith("other")) throw Error("classifier unavailable");
+            return signal === owned.signal;
+          },
+        },
+      });
+      await window.fetch("/version", { signal: owned.signal }).catch(() => {});
+      await window.fetch("/version").catch(() => {});
+      await window.fetch("/other").catch(() => {});
+      http = true;
+      await window.fetch("/version", { signal: owned.signal });
+      await window.fetch("/version");
+      await beacon.flush();
+      expect(ids.every((id) => /^[a-f0-9]{32}$/.test(id))).toBe(true);
+      const failures = signalsSent(sent, "fetch_failed");
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.tags?.attemptCount).toBe("2");
+      expect(failures[0]?.tags?.endpoints).toBe("/other,/version");
+      expect(signalsSent(sent, "http_5xx")).toHaveLength(1);
+      expect(JSON.stringify(failures[0]?.extra?.breadcrumbs)).toContain(
+        ids[0]!,
+      );
+      await beacon.close();
+    } finally {
+      window.fetch = original;
+      location.href = originalHref;
     }
   });
 

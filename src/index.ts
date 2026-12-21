@@ -40,7 +40,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.47";
+export const BEACON_SDK_VERSION = "0.7.0-beta.48";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -136,6 +136,14 @@ export type BeaconInstrumentation = {
   clicks?: boolean;
   /** Breadcrumb `fetch` calls. Default true. */
   fetch?: boolean;
+  /** When a caller owns retries and terminal alerts, retain fetch breadcrumbs
+   * and request IDs but skip generic per-attempt response and failure signals.
+   * Explicit response classifiers and unowned requests are unaffected. */
+  isRetryManagedFetch?: (request: {
+    url: string;
+    method: string;
+    signal?: AbortSignal | null;
+  }) => boolean;
   /** Breadcrumb `XMLHttpRequest` calls (legacy / third-party libs). Default true. */
   xhr?: boolean;
   /** Attach a fresh x-beacon-request-id to same-origin requests. Default false.
@@ -414,6 +422,9 @@ export type BeaconSignals = {
 };
 
 export type BeaconReleaseProbe = {
+  /** Subscribe to an existing same-origin release checker instead of polling.
+   * Return its unsubscribe function. If setup throws, use the endpoint. */
+  subscribe?: (observe: (newestRelease: string) => void) => () => void;
   /** Same-origin endpoint returning `{ commit }` or `{ release }`. */
   endpoint: string;
   /** Visible-page polling interval. Default 60000ms. */
@@ -2251,86 +2262,103 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       probeUrl !== undefined &&
       (location.origin === "null" || probeUrl.origin === location.origin)
     ) {
-      let checking = false;
-      let reported = false;
-      const checkServingRelease = async (): Promise<void> => {
-        if (checking || staleClientRelease) return;
-        checking = true;
-        try {
-          const response = await releaseProbeFetch(probeUrl.href, {
-            cache: "no-store",
-            credentials: "same-origin",
-          });
-          if (!response.ok) return;
-          const body: unknown = await response.json();
-          if (body === null || typeof body !== "object") return;
-          const candidate =
-            "commit" in body && typeof body.commit === "string"
-              ? body.commit
-              : "release" in body && typeof body.release === "string"
-                ? body.release
-                : undefined;
-          if (
-            candidate === undefined ||
-            candidate === "" ||
-            candidate === embeddedRelease
-          )
-            return;
-
-          staleClientRelease = true;
-          // Remove synthetic findings buffered before the asynchronous probe
-          // completed. They came from the same obsolete detector bundle. A
-          // reload loop is the exception: stale-release recovery can itself be
-          // the loop, so deleting it would erase the most important evidence.
-          for (let index = buffer.length - 1; index >= 0; index -= 1) {
-            const signal = buffer[index]?.tags?.signal;
-            if (signal !== undefined && signal !== BEACON_SIGNAL.RELOAD_LOOP) {
-              buffer.splice(index, 1);
-            }
+      const observeRelease = async (candidate: string | undefined) => {
+        if (
+          closed ||
+          staleClientRelease ||
+          typeof candidate !== "string" ||
+          !candidate.trim() ||
+          candidate === embeddedRelease
+        )
+          return;
+        staleClientRelease = true;
+        // Remove synthetic findings buffered before the asynchronous probe
+        // completed. They came from the same obsolete detector bundle. A
+        // reload loop is the exception: stale-release recovery can itself be
+        // the loop, so deleting it would erase the most important evidence.
+        for (let index = buffer.length - 1; index >= 0; index -= 1) {
+          const signal = buffer[index]?.tags?.signal;
+          if (signal !== undefined && signal !== BEACON_SIGNAL.RELOAD_LOOP) {
+            buffer.splice(index, 1);
           }
-          if (reported) return;
-          reported = true;
-          emitSignal(
-            `Stale release — this page is running an older build than the server — ${shortUrl(location.href)}`,
-            {
-              currentRelease: embeddedRelease,
-              newestRelease: candidate,
-              signal: BEACON_SIGNAL.STALE_RELEASE,
-              staleDetection: "release-probe",
-            },
-          );
-          await flush(true);
-          probe.onStale?.({
+        }
+        emitSignal(
+          `Stale release — this page is running an older build than the server — ${shortUrl(location.href)}`,
+          {
             currentRelease: embeddedRelease,
             newestRelease: candidate,
+            signal: BEACON_SIGNAL.STALE_RELEASE,
+            staleDetection: "release-probe",
+          },
+        );
+        await flush(true);
+        probe.onStale?.({
+          currentRelease: embeddedRelease,
+          newestRelease: candidate,
+        });
+      };
+      let subscribed = false;
+      if (probe.subscribe) {
+        try {
+          const unsubscribe = probe.subscribe((candidate) => {
+            void observeRelease(candidate).catch(() => {});
           });
+          if (typeof unsubscribe === "function") {
+            cleanups.push(unsubscribe);
+            subscribed = true;
+          }
         } catch {
-          // Release freshness is recovery infrastructure. Offline and malformed
-          // responses leave the usable page alone until the next check.
-        } finally {
-          checking = false;
+          // An unavailable host integration falls back to standalone polling.
         }
-      };
-      const checkWhenVisible = (): void => {
-        if (document.visibilityState === "visible") {
-          void checkServingRelease();
-        }
-      };
-      const interval = window.setInterval(
-        checkWhenVisible,
-        Math.max(1000, probe.intervalMs ?? 60000),
-      );
-      const onVisibilityChange = (): void => checkWhenVisible();
-      window.addEventListener("focus", checkWhenVisible);
-      window.addEventListener("online", checkWhenVisible);
-      document.addEventListener("visibilitychange", onVisibilityChange);
-      cleanups.push(() => {
-        window.clearInterval(interval);
-        window.removeEventListener("focus", checkWhenVisible);
-        window.removeEventListener("online", checkWhenVisible);
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-      });
-      void checkServingRelease();
+      }
+      if (!subscribed) {
+        let checking = false;
+        const checkServingRelease = async (): Promise<void> => {
+          if (checking || staleClientRelease) return;
+          checking = true;
+          try {
+            const response = await releaseProbeFetch(probeUrl.href, {
+              cache: "no-store",
+              credentials: "same-origin",
+            });
+            if (!response.ok) return;
+            const body: unknown = await response.json();
+            if (body === null || typeof body !== "object") return;
+            const candidate =
+              "commit" in body && typeof body.commit === "string"
+                ? body.commit
+                : "release" in body && typeof body.release === "string"
+                  ? body.release
+                  : undefined;
+            await observeRelease(candidate);
+          } catch {
+            // Release freshness is recovery infrastructure. Offline and malformed
+            // responses leave the usable page alone until the next check.
+          } finally {
+            checking = false;
+          }
+        };
+        const checkWhenVisible = (): void => {
+          if (document.visibilityState === "visible") {
+            void checkServingRelease();
+          }
+        };
+        const interval = window.setInterval(
+          checkWhenVisible,
+          Math.max(1000, probe.intervalMs ?? 60000),
+        );
+        const onVisibilityChange = (): void => checkWhenVisible();
+        window.addEventListener("focus", checkWhenVisible);
+        window.addEventListener("online", checkWhenVisible);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        cleanups.push(() => {
+          window.clearInterval(interval);
+          window.removeEventListener("focus", checkWhenVisible);
+          window.removeEventListener("online", checkWhenVisible);
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+        });
+        void checkServingRelease();
+      }
     }
   }
 
@@ -8143,6 +8171,21 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         init?.method ?? (input instanceof Request ? input.method : "GET");
       // Never breadcrumb our own ingest POSTs — avoids a feedback loop.
       if (url.includes(endpoint)) return originalFetch(...args);
+      let retryManaged = false;
+      if (instrument.isRetryManagedFetch) {
+        try {
+          retryManaged =
+            instrument.isRetryManagedFetch({
+              method,
+              url,
+              signal:
+                init?.signal ??
+                (input instanceof Request ? input.signal : undefined),
+            }) === true;
+        } catch {
+          // Preserve normal reporting when an optional classifier fails.
+        }
+      }
       let requestAttemptId: string | undefined;
       const mode =
         init?.mode ?? (input instanceof Request ? input.mode : undefined);
@@ -8174,13 +8217,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           message: `${method} ${url} → ${response.status}`,
           type: "fetch",
         });
-        reportResponseSignal(
-          url,
-          method,
-          response.status,
-          Date.now() - start,
-          responseTraceId(response.headers.get(BEACON_TRACE_HEADER)),
-        );
+        if (!retryManaged)
+          reportResponseSignal(
+            url,
+            method,
+            response.status,
+            Date.now() - start,
+            responseTraceId(response.headers.get(BEACON_TRACE_HEADER)),
+          );
         classifyInstrumentedResponse(response, { method, url });
         return response;
       } catch (error) {
@@ -8196,14 +8240,15 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           message: `${method} ${url} → ${outcome}`,
           type: "fetch",
         });
-        reportFailureSignal(
-          url,
-          method,
-          Date.now() - start,
-          "fetch",
-          error,
-          requestAttemptId,
-        );
+        if (!retryManaged)
+          reportFailureSignal(
+            url,
+            method,
+            Date.now() - start,
+            "fetch",
+            error,
+            requestAttemptId,
+          );
         throw error;
       }
     };
