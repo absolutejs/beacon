@@ -1,3 +1,4 @@
+import { cspExtensionScheme } from "./cspExtension";
 import { browserReportEvent } from "./reporting";
 import { observePageLifecycle } from "./pageLifecycle";
 import { describeRejection } from "./rejection";
@@ -39,7 +40,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.46";
+export const BEACON_SDK_VERSION = "0.7.0-beta.47";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -2817,20 +2818,25 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         violation.effectiveDirective ||
         violation.violatedDirective ||
         "unknown";
-      const blockedUri = violation.blockedURI || "unknown";
-      const key = `${directive}|${blockedUri}`;
+      const extension = cspExtensionScheme(violation.sourceFile);
+      const sourceFile = extension ?? violation.sourceFile;
+      const blockedUri =
+        cspExtensionScheme(violation.blockedURI) ??
+        (violation.blockedURI || "unknown");
+      const key = `${extension ? "extension" : "web"}|${directive}|${blockedUri}`;
       if (reportedViolations.has(key)) return;
       reportedViolations.add(key);
       emitSignal(
-        `CSP violation — ${directive} blocked a resource — ${shortUrl(location.href)}`,
+        extension
+          ? `Browser extension CSP report — ${directive} — ${shortUrl(location.href)}`
+          : `CSP violation — ${directive} blocked a resource — ${shortUrl(location.href)}`,
         {
           blockedUri,
           directive,
           disposition: violation.disposition,
           signal: BEACON_SIGNAL.CSP_VIOLATION,
-          ...(violation.sourceFile === ""
-            ? {}
-            : { sourceFile: violation.sourceFile }),
+          ...(extension ? { reportSource: "extension" } : {}),
+          ...(sourceFile ? { sourceFile } : {}),
           ...(violation.lineNumber > 0
             ? { sourceLine: String(violation.lineNumber) }
             : {}),

@@ -4357,6 +4357,35 @@ describe("ambient watchdog signals", () => {
     outside.remove();
   });
 
+  test("an extension CSP signal cannot suppress a web failure for the same directive and target", async () => {
+    const { beacon, sent } = makeWatchdogBeacon();
+    for (const sourceFile of [
+      "chrome-extension://private/injected.js",
+      "chrome-extension",
+      "/chrome-extension",
+    ]) {
+      const event = new Event("securitypolicyviolation");
+      Object.assign(event, {
+        blockedURI: "eval",
+        disposition: "enforce",
+        effectiveDirective: "script-src",
+        sourceFile,
+      });
+      document.dispatchEvent(event);
+    }
+    await beacon.flush();
+    const events = signalsSent(sent, "csp_violation");
+    expect(events).toHaveLength(2);
+    expect(events[0]?.tags).toMatchObject({
+      reportSource: "extension",
+      sourceFile: "chrome-extension:",
+    });
+    expect(events[0]?.message).toContain("Browser extension CSP report");
+    expect(events[1]?.tags?.sourceFile).toBe("/chrome-extension");
+    expect(events[0]?.groupingKey).not.toBe(events[1]?.groupingKey);
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
   test("reports enforced CSP violations without reporting report-only policy", async () => {
     const { beacon, sent } = makeWatchdogBeacon();
     const reportOnly = new Event("securitypolicyviolation");

@@ -237,3 +237,67 @@ test("CSP reports retain the directive and blocked origin without signed URLs, c
     expect(JSON.stringify(event)).not.toContain("private");
   }
 });
+
+test("CSP keeps extension markers out of site groups without exposing extension details", () => {
+  for (const source of [
+    "chrome-extension",
+    "moz-extension:",
+    "SAFARI-WEB-EXTENSION://private/file.js?private",
+    "chrome-extension://private/injected.js",
+    "safari-extension://private",
+  ]) {
+    for (const key of ["sourceFile", "source-file"]) {
+      const event = browserReportEvent({
+        type: "csp-violation",
+        url: "https://app.test/",
+        body: {
+          [key]: source,
+          blockedURL: "eval",
+          effectiveDirective: "script-src",
+          disposition: "enforce",
+        },
+      });
+      expect(event?.groupingKey).toBe(
+        "browser-report:csp-violation:extension:script-src",
+      );
+      expect(event?.tags).toMatchObject({
+        reportSource: "extension",
+        reportIdentity: "script-src",
+        sourceFile: source.split(":")[0]?.toLowerCase() + ":",
+      });
+      expect(event?.tags?.sourceOrigin).toBeUndefined();
+      expect(event?.message).toContain("Browser extension CSP report");
+      expect(JSON.stringify(event)).not.toContain("private");
+    }
+  }
+});
+
+test("a web script or an unknown source keeps its CSP group even if the blocked target is an extension", () => {
+  for (const sourceFile of [
+    "/chrome-extension",
+    "chrome-extension/app.js",
+    "chrome-extension.js",
+    "https://app.test/chrome-extension",
+    "https://chrome-extension.test/",
+    undefined,
+  ]) {
+    const event = browserReportEvent({
+      type: "csp-violation",
+      url: "https://app.test/",
+      body: {
+        sourceFile,
+        blockedURL: "chrome-extension://private/path",
+        effectiveDirective: "script-src",
+      },
+    });
+    expect(event?.tags?.reportSource).toBe(
+      !sourceFile
+        ? "unavailable"
+        : sourceFile.includes("chrome-extension.test")
+          ? "third-party"
+          : "first-party",
+    );
+    expect(event?.groupingKey).toBe("browser-report:csp-violation:script-src");
+    expect(JSON.stringify(event)).not.toContain("private");
+  }
+});

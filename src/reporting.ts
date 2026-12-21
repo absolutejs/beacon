@@ -1,4 +1,5 @@
 /** Convert browser Reporting API deliveries into the normal Beacon envelope. */
+import { cspExtensionScheme } from "./cspExtension";
 import { BEACON_SIGNAL } from "./contracts";
 import type { BeaconEvent } from "./index";
 
@@ -90,6 +91,11 @@ const cspBody = (raw: Record<string, unknown>): Record<string, unknown> => {
   ]) {
     const value = text(raw[key], 2048);
     if (!value) continue;
+    const extension = cspExtensionScheme(value);
+    if (extension) {
+      body[key] = extension;
+      continue;
+    }
     if (
       /^(inline|eval|wasm-eval|trusted-types-policy|trusted-types-sink|blob|data)$/i.test(
         value,
@@ -156,7 +162,12 @@ export const browserReportEvent = (
     context.includeUserAgent === true
       ? (text(report.user_agent, 512) ?? text(context.userAgent, 512))
       : undefined;
-  const sourceFile = text(body.sourceFile, 2048);
+  const sourceFile =
+    text(body.sourceFile, 2048) ??
+    (type === "csp-violation" ? text(body["source-file"], 2048) : undefined);
+  // The blocked destination alone cannot identify the initiating script.
+  const extension =
+    type === "csp-violation" && cspExtensionScheme(sourceFile) !== undefined;
   let reportSource = sourceFile === undefined ? "unavailable" : "unresolved";
   let sourceOrigin: string | undefined;
   let safeSourceFile = sourceFile;
@@ -198,11 +209,15 @@ export const browserReportEvent = (
       },
       reportDeliveryAgeMs: age,
     },
-    groupingKey: `browser-report:${type}:${identity}`,
+    groupingKey: extension
+      ? `browser-report:csp-violation:extension:${identity}`
+      : `browser-report:${type}:${identity}`,
     level: crash ? "error" : "warning",
     message: crash
       ? `Browser process crashed — ${path}`
-      : `Browser report — ${type} ${identity} — ${path}`,
+      : extension
+        ? `Browser extension CSP report — ${identity} — ${path}`
+        : `Browser report — ${type} ${identity} — ${path}`,
     name: crash ? "BrowserCrash" : "BrowserReport",
     tags: {
       reportIdentity: identity,
@@ -220,7 +235,7 @@ export const browserReportEvent = (
       reportDelivery: context.delivery ?? "reporting-api",
       reportReleaseAttribution:
         context.delivery === "observer" ? "page" : "delivery",
-      reportSource,
+      reportSource: extension ? "extension" : reportSource,
       ...(sourceOrigin === undefined ? {} : { sourceOrigin }),
       ...(userAgent === undefined
         ? {}

@@ -260,6 +260,11 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   browser-API rejection while preserving normal promise behavior. Crash reports
   require the server-side Reporting API receiver in `@absolutejs/errors` because
   the page cannot execute after its browser process crashes.
+- **CSP source attribution** — Extension source schemes and bare browser
+  extension markers get a separate CSP group with `reportSource=extension`.
+  Beacon retains the scheme and drops extension IDs and file paths. An explicit
+  web path such as `/chrome-extension` stays in the site group. A blocked
+  extension destination alone does not identify the initiating script.
 
 ## API
 
