@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.55";
+export const BEACON_SDK_VERSION = "0.7.0-beta.56";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -1651,6 +1651,10 @@ const defaultTransport: BeaconTransport = ({ url, body, key, useBeacon }) => {
 // createBeacon
 // =============================================================================
 
+/* Longer than any healthy release probe, short enough that the next check
+ * still runs. */
+const RELEASE_PROBE_TIMEOUT_MS = 10_000;
+
 export const createBeacon = (options: BeaconOptions): Beacon => {
   if (!inBrowser()) return noopBeacon; // SSR / non-DOM import is a no-op
 
@@ -1973,12 +1977,18 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       }
       const body = JSON.stringify(vital);
       // sendBeacon survives unload (vitals finalize at pagehide); fetch fallback.
-      if (typeof navigator.sendBeacon === "function") {
+      // A refused beacon (over the browser's queue limit) falls back to
+      // fetch, as event delivery does.
+      if (
+        typeof navigator.sendBeacon === "function" &&
         navigator.sendBeacon(
           vitalsEndpoint,
           new Blob([body], { type: "application/json" }),
-        );
-      } else if (typeof fetch === "function") {
+        )
+      ) {
+        return;
+      }
+      if (typeof fetch === "function") {
         void fetch(vitalsEndpoint, {
           body,
           headers: { "content-type": "application/json" },
@@ -2334,9 +2344,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           if (checking || staleClientRelease) return;
           checking = true;
           try {
+            // A probe that never answers would keep `checking` set and end
+            // release checks for the rest of the page's life.
             const response = await releaseProbeFetch(probeUrl.href, {
               cache: "no-store",
               credentials: "same-origin",
+              signal: AbortSignal.timeout(RELEASE_PROBE_TIMEOUT_MS),
             });
             if (!response.ok) return;
             const body: unknown = await response.json();
