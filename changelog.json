@@ -6,6 +6,22 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Pair observer and native deprecation reports using per-document headers and matching source coordinates",
+					"symbols": [
+						"browserReportingDocument",
+						"correlateBrowserDeprecation",
+						"browserReportEvent",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.59"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Layout shift context distinguishes html and body attribute changes with bounded before and after flags for visibility, dark class and browser translation markers without recording raw attributes",
 					"symbols": [
 						"createBeacon",

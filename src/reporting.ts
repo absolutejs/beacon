@@ -243,6 +243,66 @@ const cspBody = (raw: Record<string, unknown>): Record<string, unknown> => {
   return body;
 };
 
+const documentMetric = "beacon-report";
+const validDocument = (value?: string | null): value is string =>
+  typeof value === "string" && /^[a-f0-9]{32}$/u.test(value);
+
+/** Attach only to fresh HTML responses, never a shared cached representation.
+ * Append timing to Server-Timing and use endpoint for Reporting-Endpoints.
+ * The random value identifies one navigation, never an account or session. */
+export const browserReportingDocument = (path: string) => {
+  if (!/^\/(?!\/)[a-zA-Z0-9_./-]+$/u.test(path))
+    throw new Error("Expected a same-origin reporting path");
+  const documentId = crypto.randomUUID().replaceAll("-", "");
+  return {
+    endpoint: 'default="' + path + "?br=" + documentId + '"',
+    timing: documentMetric + ';desc="' + documentId + '"',
+  };
+};
+
+const navigationDocument = () => {
+  try {
+    const navigation = performance.getEntriesByType("navigation")[0] as
+      PerformanceNavigationTiming | undefined;
+    const metrics = navigation?.serverTiming?.filter(
+      (entry) => entry.name === documentMetric,
+    );
+    return metrics?.length === 1 ? metrics[0]?.description : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** One deprecation per document, location and feature, as in the observer.
+ * Apply on native ingress with the br parameter from the reporting endpoint.
+ * Without positive document and source coordinates, retain both deliveries. */
+export const correlateBrowserDeprecation = (
+  event: BeaconEvent,
+  documentId?: string | null,
+): BeaconEvent => {
+  const tags = event.tags;
+  if (
+    event.id !== undefined ||
+    !validDocument(documentId) ||
+    tags?.reportType !== "deprecation" ||
+    !tags.reportIdentity ||
+    tags.reportIdentity === "deprecation" ||
+    tags.reportIdentity === "unknown" ||
+    !tags.sourcePath ||
+    !/^[1-9]\d*$/u.test(tags.sourceLine ?? "") ||
+    !/^\d+$/u.test(tags.sourceColumn ?? "")
+  )
+    return event;
+  const location = JSON.stringify([
+    tags.reportIdentity,
+    tags.sourcePath,
+    tags.sourceFile ?? "",
+    tags.sourceLine,
+    tags.sourceColumn,
+  ]);
+  return { ...event, id: "br-" + documentId + "-" + identityDigest(location) };
+};
+
 export const browserReportEvent = (
   value: unknown,
   context: BrowserReportContext = {},
@@ -377,6 +437,8 @@ export const browserReportEvent = (
       sourcePath: path,
     },
   };
+  if (type === "deprecation" && context.delivery === "observer")
+    return correlateBrowserDeprecation(event, navigationDocument());
   if (type !== "csp-violation" || !event.tags) return event;
   const group = cspDestinationGroup(
     { ...event.tags, disposition: body.disposition },

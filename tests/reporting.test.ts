@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { browserReportEvent } from "../src/reporting";
+import {
+  browserReportEvent,
+  browserReportingDocument,
+  correlateBrowserDeprecation,
+} from "../src/reporting";
 import { createBeacon, type BeaconEnvelope } from "../src/index";
 
 const report = (sourceFile?: string) => ({
@@ -356,4 +360,43 @@ test("CSP network groups follow the destination and policy mode across routes an
   const long = group(prefix + "one.test")?.groupingKey;
   expect(long?.length).toBeLessThanOrEqual(200);
   expect(group(prefix + "two.test")?.groupingKey).not.toBe(long);
+});
+
+test("document-scoped deprecation ids pair native and observer reports without identifying visitors", () => {
+  const make = (
+    lineNumber = 6,
+    type = "deprecation",
+    path = "/signin",
+    sourceFile?: string,
+  ) =>
+    browserReportEvent({
+      url: "https://site.test" + path,
+      type,
+      body: { id: "FencedFrame", lineNumber, columnNumber: 31, sourceFile },
+    })!;
+  const documentHeaders = browserReportingDocument("/ingest/reports");
+  const doc = documentHeaders.endpoint.match(/br=([a-f0-9]+)/)?.[1];
+  expect(doc).toHaveLength(32);
+  expect(documentHeaders.timing).toContain(doc!);
+  const native = correlateBrowserDeprecation(make(), doc);
+  expect(native.id).toHaveLength(52);
+  expect(correlateBrowserDeprecation(make(), doc).id).toBe(native.id);
+  for (const other of [
+    make(7),
+    make(6, "deprecation", "/"),
+    make(6, "deprecation", "/signin", "/app.js"),
+  ])
+    expect(correlateBrowserDeprecation(other, doc).id).not.toBe(native.id);
+  expect(correlateBrowserDeprecation(make(), "b".repeat(32)).id).not.toBe(
+    native.id,
+  );
+  expect(correlateBrowserDeprecation(make(), "invalid").id).toBeUndefined();
+  expect(correlateBrowserDeprecation(make(0), doc).id).toBeUndefined();
+  expect(
+    correlateBrowserDeprecation(make(1, "intervention"), doc).id,
+  ).toBeUndefined();
+  expect(correlateBrowserDeprecation({ ...make(), id: "saved" }, doc).id).toBe(
+    "saved",
+  );
+  expect(() => browserReportingDocument("//external.test")).toThrow();
 });
