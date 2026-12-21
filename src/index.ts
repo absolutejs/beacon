@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.56";
+export const BEACON_SDK_VERSION = "0.7.0-beta.57";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -62,6 +62,10 @@ export type Breadcrumb = {
 
 /** One captured occurrence — structurally the ingest endpoint's `BeaconEvent`. */
 export type BeaconEvent = {
+  /** A random id given when the event is queued, so an ingest endpoint
+   *  skips a batch resent after a lost reply (`@absolutejs/errors` 0.12.6+).
+   *  Older endpoints ignore it. */
+  id?: string;
   /** Stable semantic issue identity for synthetic/integration failures. The
    * ingest service hashes this key; raw client fingerprints are never trusted. */
   groupingKey?: string;
@@ -105,6 +109,8 @@ export type BeaconTransport = (request: {
   key?: string;
   /** True on unload-time flushes — prefer `navigator.sendBeacon`. */
   useBeacon: boolean;
+  /** Reject to keep the batch: it is sent again after a backoff, with the
+   *  same event ids. Resolve once delivered, or refused for good. */
 }) => void | Promise<void>;
 
 export type BeaconResponseClassification = {
@@ -487,6 +493,9 @@ export type BeaconOptions = {
   maxBatch?: number;
   /** Auto-flush interval (ms). Default 5000. */
   flushIntervalMs?: number;
+  /** Events kept for resending while delivery fails; past this the oldest
+   *  are dropped. Default 10 × `maxBatch`. */
+  maxQueuedEvents?: number;
   /** Breadcrumbs retained (ring buffer). Default 30. */
   maxBreadcrumbs?: number;
   /** Sample rate 0..1 — fraction of events kept. Default 1. */
@@ -1632,20 +1641,33 @@ const defaultTransport: BeaconTransport = ({ url, body, key, useBeacon }) => {
       // A refused queue or unavailable transport must still try keepalive.
     }
   }
-  if (typeof fetch === "function") {
-    void fetch(url, {
-      body,
-      headers: {
-        "content-type": "application/json",
-        ...(key !== undefined ? { "x-beacon-key": key } : {}),
-      },
-      keepalive: true,
-      method: "POST",
-    }).catch(() => {
-      // Telemetry is best-effort; a failed POST must never surface to the app.
-    });
-  }
+  if (typeof fetch !== "function") return;
+  // Rejecting keeps the batch for a resend: a network failure, a timeout,
+  // or an answer that may succeed later (5xx, 408, 429). Any other refusal
+  // (a 4xx) will never succeed, so it is not resent.
+  return fetch(url, {
+    body,
+    headers: {
+      "content-type": "application/json",
+      ...(key !== undefined ? { "x-beacon-key": key } : {}),
+    },
+    keepalive: true,
+    method: "POST",
+    signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+  }).then((response) => {
+    if (
+      response.status >= 500 ||
+      response.status === 408 ||
+      response.status === 429
+    )
+      throw new Error(`Beacon ingest answered ${response.status}`);
+  });
 };
+
+/* Longer than a healthy ingest answer; a hung send is resent. */
+const DELIVERY_TIMEOUT_MS = 10_000;
+/* The longest wait between resends of an undelivered batch. */
+const RETRY_MAX_MS = 60_000;
 
 // =============================================================================
 // createBeacon
@@ -1662,6 +1684,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   const endpoint = options.endpoint ?? "/ingest";
   const maxBatch = options.maxBatch ?? 30;
   const flushIntervalMs = options.flushIntervalMs ?? 5000;
+  const maxQueuedEvents = Math.max(
+    maxBatch,
+    options.maxQueuedEvents ?? maxBatch * 10,
+  );
+  let deliveryFailures = 0;
+  let retryAfter = 0;
   const maxBreadcrumbs = options.maxBreadcrumbs ?? 30;
   const sampleRate = options.sampleRate ?? 1;
   const redact = options.redact !== false;
@@ -2060,6 +2088,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   const sendBuffered = async (useBeacon: boolean): Promise<void> => {
     flushPendingNetworkFailures();
     if (buffer.length === 0) return;
+    // Backing off after a failure; leaving the page always tries.
+    if (!useBeacon && Date.now() < retryAfter) return;
     const events = buffer.splice(0, buffer.length);
     const envelope: BeaconEnvelope = {
       events,
@@ -2070,12 +2100,27 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         ? { environment: options.environment }
         : {}),
     };
-    await transport({
-      body: JSON.stringify(envelope),
-      url: endpoint,
-      useBeacon,
-      ...(options.key !== undefined ? { key: options.key } : {}),
-    });
+    try {
+      await transport({
+        body: JSON.stringify(envelope),
+        url: endpoint,
+        useBeacon,
+        ...(options.key !== undefined ? { key: options.key } : {}),
+      });
+    } catch (error) {
+      // Keep the batch (same ids, so the endpoint can skip what it already
+      // has) ahead of newer events, bounded, and back off.
+      buffer.unshift(...events);
+      if (buffer.length > maxQueuedEvents)
+        buffer.splice(0, buffer.length - maxQueuedEvents);
+      deliveryFailures += 1;
+      retryAfter =
+        Date.now() +
+        Math.min(flushIntervalMs * 2 ** (deliveryFailures - 1), RETRY_MAX_MS);
+      throw error;
+    }
+    deliveryFailures = 0;
+    retryAfter = 0;
   };
 
   const flush = (useBeacon = false): Promise<void> => {
@@ -2156,7 +2201,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     if (filterKnownNoise && isKnownBeaconNoise(event)) return;
     const enriched = enrich(event);
     if (enriched === null) return;
-    buffer.push(enriched);
+    buffer.push(
+      enriched.id === undefined
+        ? { ...enriched, id: crypto.randomUUID() }
+        : enriched,
+    );
+    if (buffer.length > maxQueuedEvents) buffer.shift();
     if (buffer.length >= maxBatch) void flush();
   };
 

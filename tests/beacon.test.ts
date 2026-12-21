@@ -324,16 +324,70 @@ describe("capture + transport", () => {
     const transport = async () => {
       throw failure;
     };
-    const automatic = track(make({ maxBatch: 1, transport }).beacon);
+    const automatic = make({ maxBatch: 1, transport }).beacon;
     automatic.captureMessage("first event");
     await tick();
 
-    const manual = track(make({ transport }).beacon);
+    const manual = make({ transport }).beacon;
     manual.captureMessage("second event");
     await expect(manual.flush()).rejects.toBe(failure);
     manual.captureMessage("final event");
-    void manual.close();
-    await tick();
+    // Undelivered events are kept, so closing tries once more and reports it.
+    await expect(manual.close()).rejects.toBe(failure);
+    await expect(automatic.close()).rejects.toBe(failure);
+  });
+
+  test("an undelivered batch is resent with the same ids after a backoff", async () => {
+    let down = true;
+    const bodies: { events: { id?: string; message: string }[] }[] = [];
+    const transport = async ({ body }: { body: string }) => {
+      bodies.push(JSON.parse(body));
+      if (down) throw new Error("ingest down");
+    };
+    const { beacon } = make({ flushIntervalMs: 50, transport });
+    track(beacon);
+    beacon.captureMessage("kept");
+    await expect(beacon.flush()).rejects.toThrow("ingest down");
+    beacon.captureMessage("later");
+    await beacon.flush(); // backing off: nothing sent
+    expect(bodies).toHaveLength(1);
+    down = false;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await beacon.flush();
+    expect(bodies).toHaveLength(2);
+    const [first, second] = bodies;
+    expect(second?.events.map((event) => event.message)).toEqual([
+      "kept",
+      "later",
+    ]);
+    expect(second?.events[0]?.id).toBe(first?.events[0]?.id ?? "missing");
+  });
+
+  test("the default transport resends server errors but not refusals", async () => {
+    const original = globalThis.fetch;
+    const statuses = [503, 400];
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return new Response(null, { status: statuses.shift() ?? 204 });
+    }) as unknown as typeof fetch;
+    try {
+      const beacon = createBeacon({
+        endpoint: "https://app.test/ingest",
+        flushIntervalMs: 60_000,
+        instrument: { ...ALL_OFF },
+        // A key forces fetch (sendBeacon can't send headers).
+        key: "k",
+        project: "p",
+      });
+      beacon.captureMessage("one");
+      await expect(beacon.flush()).rejects.toThrow("503");
+      beacon.captureMessage("two");
+      await beacon.close(); // unload-time flush ignores the backoff: 400
+      expect(calls).toBe(2);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   test("auto-flushes when maxBatch is reached", async () => {
