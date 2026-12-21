@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Record visual viewport and scroll container geometry for covered or colliding controls",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.51"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Remove file paths and error text from fetch and XHR history attached to CSP events while retaining correlation IDs and outcomes",
 					"symbols": [

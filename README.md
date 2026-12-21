@@ -174,6 +174,12 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   near-touch reports, while true overlaps remain visible. Use
   `data-beacon-scan="allow"` only when the whole subtree must be exempt from
   every visual scan.
+- **Layout diagnostics** — Covered or colliding controls include layout
+  viewport dimensions and document scroll offsets in `extra.layout`.
+  On supporting browsers, `visualViewport` adds visible size, offsets and
+  zoom. Each side can include `scrollContainer` with the nearest scrollable
+  ancestor's bounds, offsets and dimensions. These numeric measurements
+  leave grouping unchanged and exclude ancestor content and identifiers.
 - **Ambient watchdogs** — silent failures users abandon instead of reporting
   become warning issues: scroll jail (a leaked modal scroll lock), stuck
   loading (`aria-busy`/`role="progressbar"` that never resolves), occluded

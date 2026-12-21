@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.50";
+export const BEACON_SDK_VERSION = "0.7.0-beta.51";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4013,7 +4013,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       signal: BeaconSignal,
       detail: string,
       extraTags: Record<string, string>,
-      extra?: Record<string, unknown>,
+      other?: Element,
     ): void => {
       const bucket = viewportBucket();
       const key = `${signal}:${describeElement(element)}@${bucket}`;
@@ -4031,7 +4031,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           viewportWidth: String(document.documentElement.clientWidth),
         },
         undefined,
-        extra,
+        other ? scanLayoutContext(element, other) : undefined,
       );
     };
 
@@ -4303,6 +4303,46 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       return (firstDialog === null) !== (secondDialog === null);
     };
 
+    // Only invoked for a report that passed deduplication and the scan cap.
+    // The document offset alone misses nested scrolling, particularly when
+    // mobile browser chrome changes the visible height. Keep a fixed-size
+    // numeric sample, never the ancestor's attributes, selectors or contents.
+    const nearestScrollGeometry = (element: Element) => {
+      for (
+        let parent = element.parentElement;
+        parent &&
+        parent !== document.documentElement &&
+        parent !== document.scrollingElement;
+        parent = parent.parentElement
+      ) {
+        const style = scanStyle(parent);
+        const y =
+          (style.overflowY === "auto" ||
+            style.overflowY === "scroll" ||
+            style.overflowY === "overlay") &&
+          parent.scrollHeight > parent.clientHeight;
+        const x =
+          (style.overflowX === "auto" ||
+            style.overflowX === "scroll" ||
+            style.overflowX === "overlay") &&
+          parent.scrollWidth > parent.clientWidth;
+        if (!x && !y) continue;
+        const rect = scanRect(parent);
+        return {
+          top: rect.top,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height,
+          scrollTop: parent.scrollTop,
+          scrollLeft: parent.scrollLeft,
+          clientWidth: parent.clientWidth,
+          clientHeight: parent.clientHeight,
+          scrollWidth: parent.scrollWidth,
+          scrollHeight: parent.scrollHeight,
+        };
+      }
+      return undefined;
+    };
     const scanLayoutContext = (
       target: Element,
       other: Element,
@@ -4326,6 +4366,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             height: rect.height,
           },
           position: scanStyle(element).position,
+          scrollContainer: nearestScrollGeometry(element),
           ...(positionedAncestor
             ? {
                 positionedAncestor: describeElement(positionedAncestor),
@@ -4334,8 +4375,28 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             : {}),
         };
       };
+      const viewport = window.visualViewport;
+      const root = document.documentElement;
       return {
         layout: {
+          viewport: {
+            width: root.clientWidth,
+            height: root.clientHeight,
+            innerWidth: window.innerWidth,
+            innerHeight: window.innerHeight,
+            scrollHeight: document.scrollingElement?.scrollHeight,
+          },
+          ...(viewport
+            ? {
+                visualViewport: {
+                  width: viewport.width,
+                  height: viewport.height,
+                  offsetTop: viewport.offsetTop,
+                  offsetLeft: viewport.offsetLeft,
+                  scale: viewport.scale,
+                },
+              }
+            : {}),
           target: geometry(target),
           other: geometry(other),
           scrollX: window.scrollX,
@@ -4425,7 +4486,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                   Math.round(axis === "vertical" ? overlapY : overlapX),
                 ),
               },
-              scanLayoutContext(first.element, second.element),
+              second.element,
             );
             continue;
           }
@@ -4480,7 +4541,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                 Math.round(axis === "vertical" ? verticalGap : horizontalGap),
               ),
             },
-            scanLayoutContext(first.element, second.element),
+            second.element,
           );
         }
       }
@@ -4543,7 +4604,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           BEACON_SIGNAL.OCCLUDED_CONTROL,
           `Occluded control — ${describeElement(control)} is covered by ${describeElement(top)}`,
           { coveredBy: describeElement(top) },
-          scanLayoutContext(control, top),
+          top,
         );
       }
     };

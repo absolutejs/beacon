@@ -7932,6 +7932,7 @@ describe("ambient watchdog signals", () => {
     expect(first?.groupingKey).not.toBe(differentControl?.groupingKey);
     expect(first?.extra?.layout).toMatchObject({
       other: { ancestorPosition: "sticky", rect: { top: 144 } },
+      viewport: { width: VIEWPORT_W, height: VIEWPORT_H },
     });
   });
 
@@ -8182,6 +8183,88 @@ describe("ambient watchdog signals", () => {
       cover.remove();
       await beacon.close();
       document.elementFromPoint = originalFromPoint;
+    }
+  });
+
+  test("records viewport and nearest scroller geometry only on the first covered-control report", async () => {
+    const originalViewport = Object.getOwnPropertyDescriptor(
+      window,
+      "visualViewport",
+    );
+    const originalFromPoint = document.elementFromPoint;
+    const viewport = Object.assign(new EventTarget(), {
+      width: VIEWPORT_W,
+      height: VIEWPORT_H - 90,
+      scale: 1,
+      offsetLeft: 0,
+      offsetTop: 3,
+      privateData: "private-viewport",
+    });
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport,
+    });
+    const { beacon, sent } = makeWatchdogBeacon();
+    const scroller = document.createElement("main");
+    scroller.id = "private-container";
+    scroller.style.overflowY = "auto";
+    setRect(scroller, rectOf(0, VIEWPORT_W, -34, 710));
+    let reads = 0;
+    Object.defineProperties(scroller, {
+      clientHeight: { value: 744 },
+      scrollHeight: { value: 2000 },
+      scrollTop: {
+        get: () => {
+          reads++;
+          return 117;
+        },
+      },
+    });
+    const wrapper = document.createElement("div");
+    wrapper.style.overflowY = "auto";
+    setRect(wrapper, rectOf(0, VIEWPORT_W, -20, 300));
+    const button = document.createElement("button");
+    setRect(button, rectOf(200, 300, -6, 28));
+    const cover = document.createElement("header");
+    cover.style.position = "fixed";
+    setRect(cover, rectOf(0, VIEWPORT_W, 0, 56));
+    wrapper.append(button);
+    scroller.append(wrapper);
+    document.body.append(scroller, cover);
+    document.elementFromPoint = () => cover;
+    try {
+      await settle(beacon);
+      const events = signalsSent(sent, "occluded_control");
+      expect(events).toHaveLength(1);
+      expect(events[0]?.extra?.layout).toMatchObject({
+        viewport: { width: VIEWPORT_W, height: VIEWPORT_H },
+        visualViewport: { height: VIEWPORT_H - 90, offsetTop: 3, scale: 1 },
+        target: {
+          rect: { top: -6 },
+          scrollContainer: {
+            top: -34,
+            scrollTop: 117,
+            clientHeight: 744,
+            scrollHeight: 2000,
+          },
+        },
+        other: { rect: { top: 0, height: 56 } },
+      });
+      expect(JSON.stringify(events[0]?.extra?.layout)).not.toContain(
+        "private-",
+      );
+      const initialReads = reads;
+      await settle(beacon);
+      expect(reads).toBe(initialReads);
+      expect(signalsSent(sent, "occluded_control")).toHaveLength(1);
+    } finally {
+      scroller.remove();
+      cover.remove();
+      document.elementFromPoint = originalFromPoint;
+      await beacon.close();
+      if (originalViewport)
+        Object.defineProperty(window, "visualViewport", originalViewport);
+      else Reflect.deleteProperty(window, "visualViewport");
     }
   });
 
