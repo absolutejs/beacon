@@ -174,6 +174,11 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   near-touch reports, while true overlaps remain visible. Use
   `data-beacon-scan="allow"` only when the whole subtree must be exempt from
   every visual scan.
+- **Repeated 401/403 responses** are counted per origin, method and path.
+  The requestScope tag distinguishes same-origin, external and unknown requests.
+  Set `signals.authFailureProviders` to an exact origin-to-label map such as
+  `{ "https://payments.example": "payments" }` to name approved providers.
+  Other external origins remain unnamed.
 - **Main-thread stalls** include up to five qualifying frames from the
   detection window in `extra.stallFrames`. Each includes blocking and
   script timings and, when available, render time, a script asset path,

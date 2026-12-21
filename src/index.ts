@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.53";
+export const BEACON_SDK_VERSION = "0.7.0-beta.54";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -207,6 +207,9 @@ export type BeaconSignals = {
   /** Repeated 401/403 responses from one endpoint inside a short window.
    *  Default true. */
   authFailureStorms?: boolean;
+  /** Exact external origins to label in 401/403 storms. Only configured short
+   * identifiers leave the browser, never raw origins, credentials or queries. */
+  authFailureProviders?: Readonly<Record<string, string>>;
   /** Authorization failures from one endpoint that trip a storm. Default 4. */
   authFailureStormCount?: number;
   /** Window for the authorization-failure storm counter. Default 30000ms. */
@@ -2443,30 +2446,50 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   >();
   const reportedAuthFailureStorms = new Set<string>();
   const recordAuthFailure = (
+    url: string,
     endpoint: string,
     method: string,
     status: number,
   ): boolean => {
     if (signals === null || signals.authFailureStorms === false) return false;
+    const { origin, sameOrigin } = requestOrigin(url);
+    const scope =
+      sameOrigin === true
+        ? "same-origin"
+        : sameOrigin === false
+          ? "external"
+          : "unknown";
+    const configured =
+      scope === "external" && origin
+        ? signals.authFailureProviders?.[origin]
+        : undefined;
+    const provider =
+      typeof configured === "string" &&
+      /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(configured)
+        ? configured
+        : undefined;
     const label = `${method} ${endpoint}`;
+    const bucket = `${origin ?? scope} ${label}`;
     const now = Date.now();
-    const failures = (authFailuresByEndpoint.get(label) ?? []).filter(
+    const failures = (authFailuresByEndpoint.get(bucket) ?? []).filter(
       ({ at }) => now - at < authFailureStormWindowMs,
     );
     failures.push({ at: now, status });
-    authFailuresByEndpoint.set(label, failures);
+    authFailuresByEndpoint.set(bucket, failures);
     if (
       failures.length < authFailureStormCount ||
-      reportedAuthFailureStorms.has(label)
+      reportedAuthFailureStorms.has(bucket)
     ) {
       return false;
     }
-    reportedAuthFailureStorms.add(label);
+    reportedAuthFailureStorms.add(bucket);
     const statuses = [...new Set(failures.map((failure) => failure.status))];
     emitSignal(
-      `Authorization failure storm — ${label} repeatedly rejected requests — ${shortUrl(location.href)}`,
+      `${scope === "external" ? (provider ?? "External") + " authorization" : "Authorization"} failure storm — ${label} repeatedly rejected requests — ${shortUrl(location.href)}`,
       {
         endpoint,
+        requestScope: scope,
+        ...(provider ? { provider } : {}),
         failureCount: String(failures.length),
         method,
         signal: BEACON_SIGNAL.AUTH_FAILURE_STORM,
@@ -2516,7 +2539,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     }
     if (
       (status === 401 || status === 403) &&
-      recordAuthFailure(responseEndpoint, responseMethod, status)
+      recordAuthFailure(url, responseEndpoint, responseMethod, status)
     ) {
       return;
     }

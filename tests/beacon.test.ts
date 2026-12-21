@@ -2335,6 +2335,55 @@ describe("auto-instrumentation", () => {
     globalThis.fetch = originalFetch;
   });
 
+  test("401 storms separate providers and first-party routes without exposing external URLs", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalHref = location.href;
+    location.href = "https://app.test/buy";
+    globalThis.fetch = (async () =>
+      new Response(null, { status: 401 })) as unknown as typeof fetch;
+    try {
+      const sent: BeaconEnvelope[] = [];
+      const beacon = track(
+        createBeacon({
+          project: "web",
+          instrument: { ...ALL_OFF, fetch: true },
+          signals: {
+            authFailureStormCount: 2,
+            authFailureProviders: { "https://provider.test": "payments" },
+          },
+          transport: ({ body }) => {
+            sent.push(JSON.parse(body) as BeaconEnvelope);
+          },
+        }),
+      );
+      await fetch("/token/api/create");
+      await fetch("https://provider.test/token/api/create?secret=never");
+      await fetch("https://provider.test.invalid/token/api/create");
+      await beacon.flush();
+      expect(sent).toHaveLength(0);
+      await fetch("https://provider.test/token/api/create?secret=never");
+      await fetch("/token/api/create");
+      await fetch("https://provider.test.invalid/token/api/create");
+      await beacon.flush();
+      const events = sent.flatMap((e) => e.events);
+      expect(events).toHaveLength(3);
+      expect(events[0]?.tags).toMatchObject({
+        provider: "payments",
+        requestScope: "external",
+        endpoint: "/token/api/create",
+      });
+      expect(events[1]?.tags?.requestScope).toBe("same-origin");
+      expect(events[2]?.tags?.provider).toBeUndefined();
+      expect(new Set(events.map((e) => e.groupingKey)).size).toBe(3);
+      expect(
+        JSON.stringify(events.map((e) => [e.tags, e.message])),
+      ).not.toMatch(/provider\.test|secret|never/);
+    } finally {
+      globalThis.fetch = originalFetch;
+      location.href = originalHref;
+    }
+  });
+
   test("opt-in request correlation survives response-less failures without altering cross-origin requests", async () => {
     const originalHref = location.href;
     location.href = "https://app.test/current";
