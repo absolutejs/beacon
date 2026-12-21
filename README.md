@@ -274,6 +274,9 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   Server adapters handling cached clients can apply `cspDestinationGroup`
   from `@absolutejs/beacon/reporting` to the tags, original grouping key
   and native blocked URL. Merge its tags with the existing event tags.
+  Use `cspReportExtra` on cached CSP event extras to limit fetch and XHR
+  breadcrumbs to origin, method, result, time and request correlation.
+  The live SDK applies this after host customization.
 - **CSP source attribution** — Extension source schemes and bare browser
   extension markers get a separate CSP group with `reportSource=extension`.
   Beacon retains the scheme and drops extension IDs and file paths. An explicit

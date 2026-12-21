@@ -1,5 +1,9 @@
 import { cspExtensionScheme } from "./cspExtension";
-import { browserReportEvent, cspDestinationGroup } from "./reporting";
+import {
+  browserReportEvent,
+  cspDestinationGroup,
+  cspReportExtra,
+} from "./reporting";
 import { identityDigest } from "./identity";
 import { observePageLifecycle } from "./pageLifecycle";
 import { describeRejection } from "./rejection";
@@ -41,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.49";
+export const BEACON_SDK_VERSION = "0.7.0-beta.50";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -2120,7 +2124,13 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     const grouped = group
       ? { ...customized, ...group, tags: { ...customized.tags, ...group.tags } }
       : customized;
-    return redact ? redactBeaconEvent(grouped) : grouped;
+    const safe =
+      grouped.extra &&
+      (grouped.tags?.signal === BEACON_SIGNAL.CSP_VIOLATION ||
+        grouped.tags?.reportType === "csp-violation")
+        ? { ...grouped, extra: cspReportExtra(grouped.extra) }
+        : grouped;
+    return redact ? redactBeaconEvent(safe) : safe;
   };
 
   const push = (event: BeaconEvent): void => {

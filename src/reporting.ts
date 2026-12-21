@@ -41,6 +41,63 @@ const reportIdentity = (type: string, body: Record<string, unknown>): string =>
   text(body.reason) ??
   type;
 
+// A CSP event can also carry earlier network activity. Avoid reattaching
+// a signed resource path through a fetch/XHR message or browser error text.
+// Project copies so other events sharing the ring buffer keep their evidence.
+const cspNetworkCrumb = (value: unknown): unknown => {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("type" in value) ||
+    (value.type !== "fetch" && value.type !== "xhr")
+  )
+    return value;
+  const message =
+    "message" in value && typeof value.message === "string"
+      ? value.message
+      : "";
+  const match =
+    /^([a-z]{1,16}) (.+) → (failed|error|abort|aborted|timeout|[0-9]{1,3})$/iu.exec(
+      message,
+    );
+  let target = "request";
+  if (match) {
+    try {
+      const url = new URL(match[2]!);
+      if (["https:", "http:"].includes(url.protocol)) target = url.origin;
+    } catch {
+      /* Relative and invalid URLs have no safe origin. */
+    }
+  }
+  const data =
+    "data" in value && value.data && typeof value.data === "object"
+      ? value.data
+      : {};
+  const fields: Record<string, unknown> = {};
+  if (
+    "requestAttemptId" in data &&
+    typeof data.requestAttemptId === "string" &&
+    /^[a-f0-9]{32}$/iu.test(data.requestAttemptId)
+  )
+    fields.requestAttemptId = data.requestAttemptId;
+  if ("status" in data && typeof data.status === "number")
+    fields.status = data.status;
+  return {
+    type: value.type,
+    ...("at" in value && typeof value.at === "number" ? { at: value.at } : {}),
+    message: match
+      ? match[1] + " " + target + " → " + match[3]
+      : "Network request",
+    ...(Object.keys(fields).length ? { data: fields } : {}),
+  };
+};
+
+/** Sanitize network history on CSP events, including cached client uploads. */
+export const cspReportExtra = (extra: Record<string, unknown>) =>
+  Array.isArray(extra.breadcrumbs)
+    ? { ...extra, breadcrumbs: extra.breadcrumbs.map(cspNetworkCrumb) }
+    : extra;
+
 /** Shared by native reports, live signals and ingestion of cached clients.
  * Only replace default groups. Keep extension attribution tied to the source.
  * Use a compact identity because ingest truncates keys at 200 characters. */

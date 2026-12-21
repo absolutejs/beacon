@@ -4389,6 +4389,16 @@ describe("ambient watchdog signals", () => {
   test("live connection blocks and native deliveries share a destination without signed paths", async () => {
     const { beacon, sent } = makeWatchdogBeacon();
     const { browserReportEvent } = await import("../src/reporting");
+    beacon.addBreadcrumb({
+      type: "fetch",
+      message: "GET https://user:private@upload.test/private?private → failed",
+      data: { errorMessage: "private", requestAttemptId: "a".repeat(32) },
+    });
+    beacon.addBreadcrumb({
+      type: "xhr",
+      message: "PUT https://ads.test/private → 503",
+      data: { status: 503 },
+    });
     const urls = [
       "https://user:private@upload.test/private?token=private",
       "https://upload.test/second",
@@ -4418,6 +4428,13 @@ describe("ambient watchdog signals", () => {
     expect(new Set(events.map((e) => e.groupingKey)).size).toBe(2);
     expect(events[0]?.groupingKey).toBe(native?.groupingKey);
     expect(events[0]?.tags?.blockedUri).toBe("https://upload.test/");
+    expect(events[0]?.extra?.breadcrumbs).toMatchObject([
+      {
+        message: "GET https://upload.test → failed",
+        data: { requestAttemptId: "a".repeat(32) },
+      },
+      { message: "PUT https://ads.test → 503", data: { status: 503 } },
+    ]);
     expect(JSON.stringify(events)).not.toContain("private");
   });
 
