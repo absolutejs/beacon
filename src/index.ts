@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.59";
+export const BEACON_SDK_VERSION = "0.7.0-beta.60";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -273,7 +273,7 @@ export type BeaconSignals = {
   /** A focused editable control left outside the mobile visual viewport after
    *  the on-screen keyboard settles. Default true. */
   focusedControlsOffscreen?: boolean;
-  /** Grace period after focus/visual-viewport movement. Default 500ms. */
+  /** Grace period after focus/visual-viewport movement and interval before one recovery sample. Default 500ms each. */
   focusedControlSettleMs?: number;
   /** Opt-in iframes marked with `data-beacon-embed` that never fire their
    *  initial load event. Default true. */
@@ -6420,6 +6420,17 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         signals.focusedControlSettleMs ?? FOCUSED_CONTROL_SETTLE_DEFAULT_MS;
       const reported = new Set<string>();
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let pendingFocus: (() => void) | undefined;
+      let followUp: ReturnType<typeof setTimeout> | undefined;
+      const stopFollowUp = (): void => {
+        if (followUp !== undefined) clearTimeout(followUp);
+        followUp = undefined;
+        pendingFocus = undefined;
+      };
+      const interrupted = (): void => pendingFocus?.();
+      const onVisibility = (): void => {
+        if (document.visibilityState === "hidden") interrupted();
+      };
       const checkFocusedControl = (): void => {
         timer = undefined;
         if (
@@ -6446,28 +6457,86 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         const key = target;
         if (reported.has(key)) return;
         reported.add(key);
-        emitSignal(
-          `Focused control offscreen — ${target} is outside the mobile visual viewport — ${shortUrl(location.href)}`,
-          {
-            layoutViewportHeight: String(window.innerHeight),
-            obscuredPx: String(Math.round(obscuredPx)),
-            signal: BEACON_SIGNAL.FOCUSED_CONTROL_OFFSCREEN,
-            target,
-            visualViewportHeight: String(Math.round(visualViewport.height)),
-            visualViewportOffsetTop: String(
-              Math.round(visualViewport.offsetTop),
+        interrupted();
+        const page = shortUrl(location.href);
+        const layoutViewportHeight = String(window.innerHeight);
+        const visualViewportHeight = String(Math.round(visualViewport.height));
+        const visualViewportOffsetTop = String(Math.round(viewportTop));
+        const clippedEdge =
+          viewportTop - rect.top > 1
+            ? rect.bottom - viewportBottom > 1
+              ? "both"
+              : "top"
+            : "bottom";
+        // Keep the original geometry and one event per target. Losing focus
+        // or leaving the page is not evidence that the field recovered.
+        const finish = (remaining?: number): void => {
+          stopFollowUp();
+          const recovery =
+            remaining === undefined
+              ? "unobserved"
+              : remaining <= 1
+                ? "visible"
+                : "still_clipped";
+          emitSignal(
+            `Focused control offscreen — ${target} is outside the mobile visual viewport — ${page}`,
+            {
+              clippedEdge,
+              focusRecovery: recovery,
+              ...(remaining === undefined
+                ? {}
+                : { remainingObscuredPx: String(Math.round(remaining)) }),
+              layoutViewportHeight,
+              obscuredPx: String(Math.round(obscuredPx)),
+              signal: BEACON_SIGNAL.FOCUSED_CONTROL_OFFSCREEN,
+              target,
+              visualViewportHeight,
+              visualViewportOffsetTop,
+            },
+          );
+        };
+        pendingFocus = () => finish();
+        followUp = setTimeout(() => {
+          if (
+            pageLifecycleEnding ||
+            document.visibilityState === "hidden" ||
+            focusedEditable() !== active ||
+            !active.isConnected ||
+            shortUrl(location.href) !== page ||
+            visualViewport.height <= 0
+          ) {
+            finish();
+            return;
+          }
+          const next = active.getBoundingClientRect();
+          if (!next.width || !next.height) {
+            finish();
+            return;
+          }
+          finish(
+            Math.max(
+              visualViewport.offsetTop - next.top,
+              next.bottom - visualViewport.offsetTop - visualViewport.height,
+              0,
             ),
-          },
-        );
+          );
+        }, settleMs);
       };
       const scheduleCheck = (): void => {
         if (timer !== undefined) clearTimeout(timer);
         timer = setTimeout(checkFocusedControl, settleMs);
       };
+      document.addEventListener("focusout", interrupted, true);
+      document.addEventListener("visibilitychange", onVisibility);
+      window.addEventListener("pagehide", interrupted);
       document.addEventListener("focusin", scheduleCheck, true);
       visualViewport.addEventListener("resize", scheduleCheck);
       visualViewport.addEventListener("scroll", scheduleCheck);
       cleanups.push(() => {
+        stopFollowUp();
+        document.removeEventListener("focusout", interrupted, true);
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("pagehide", interrupted);
         document.removeEventListener("focusin", scheduleCheck, true);
         visualViewport.removeEventListener("resize", scheduleCheck);
         visualViewport.removeEventListener("scroll", scheduleCheck);

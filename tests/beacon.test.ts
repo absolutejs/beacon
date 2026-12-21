@@ -9307,7 +9307,47 @@ describe("ambient watchdog signals", () => {
       await beacon.flush();
       const events = signalsSent(sent, "focused_control_offscreen");
       expect(events).toHaveLength(1);
-      expect(events[0]?.tags?.obscuredPx).toBe("250");
+      expect(events[0]?.tags).toMatchObject({
+        obscuredPx: "250",
+        clippedEdge: "bottom",
+        focusRecovery: "still_clipped",
+        remainingObscuredPx: "250",
+      });
+      input.type = "password";
+      input.value = "never-capture-this";
+      input.className = "signup-password";
+      viewport.offsetTop = 225;
+      viewport.height = 411;
+      let reads = 0;
+      input.getBoundingClientRect = () =>
+        ++reads === 1 ? rectOf(0, 300, 212, 256) : rectOf(0, 300, 241, 285);
+      viewport.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await beacon.flush();
+      const recovered = signalsSent(sent, "focused_control_offscreen");
+      expect(recovered).toHaveLength(2);
+      expect(recovered[1]?.tags).toMatchObject({
+        obscuredPx: "13",
+        clippedEdge: "top",
+        focusRecovery: "visible",
+        remainingObscuredPx: "0",
+      });
+      expect(JSON.stringify(recovered)).not.toContain(input.value);
+      input.className = "interrupted";
+      input.getBoundingClientRect = () => {
+        queueMicrotask(() => input.blur());
+        return rectOf(0, 300, 210, 650);
+      };
+      viewport.dispatchEvent(new Event("resize"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await beacon.flush();
+      const interrupted = signalsSent(sent, "focused_control_offscreen");
+      expect(interrupted).toHaveLength(3);
+      expect(interrupted[2]?.tags).toMatchObject({
+        clippedEdge: "both",
+        focusRecovery: "unobserved",
+      });
+      expect(interrupted[2]?.tags?.remainingObscuredPx).toBeUndefined();
     } finally {
       input.remove();
       if (originalViewport === undefined) {

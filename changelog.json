@@ -6,6 +6,19 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Report clipped edges and a single recovery measurement for focused mobile controls",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.60"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Pair observer and native deprecation reports using per-document headers and matching source coordinates",
 					"symbols": [
 						"browserReportingDocument",
