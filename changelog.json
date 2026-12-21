@@ -6,6 +6,34 @@
 			"changes": [
 				{
 					"kind": "fixed",
+					"summary": "A release probe request that never answered kept the probe marked as checking, so release freshness checks stopped for the rest of the page's life. Probe requests now time out after 10 s and the next check runs",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				},
+				{
+					"kind": "fixed",
+					"summary": "A vitals beacon the browser refused (over its queue limit) was dropped; it now falls back to fetch, as event delivery already did",
+					"symbols": [
+						"createBeacon"
+					]
+				},
+				{
+					"kind": "fixed",
+					"summary": "Outbox enqueue rejected when pruning failed after the record was saved, so a caller's retry stored it twice. A failed prune is now counted in storageErrors and enqueue resolves with the saved id",
+					"symbols": [
+						"createOutbox"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.7.0-beta.56"
+		},
+		{
+			"changes": [
+				{
+					"kind": "fixed",
 					"summary": "Count simultaneous disconnects of already-open WebSockets once while retaining immediate retries and handshake failures.",
 					"symbols": [
 						"createBeacon",

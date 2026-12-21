@@ -144,14 +144,20 @@ export function createOutbox(options: {
         const started = performance.now();
         try {
           await options.store.put({ id, createdAt: now(), body, bytes });
-          await prune();
-          return id;
         } catch (error) {
           stats.storageErrors++;
           throw error;
         } finally {
           stats.persistMs += performance.now() - started;
         }
+        // The record is stored: a failed prune is counted but doesn't
+        // reject, or a caller's retry would store it twice.
+        try {
+          await prune();
+        } catch {
+          stats.storageErrors++;
+        }
+        return id;
       });
     },
     flush(): Promise<void> {
