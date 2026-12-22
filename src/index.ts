@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.60";
+export const BEACON_SDK_VERSION = "0.7.0-beta.61";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -82,12 +82,22 @@ export type BeaconEvent = {
 };
 
 /** The POST body — structurally the ingest endpoint's `BeaconEnvelope`. */
+/** What this page couldn't deliver, sent with the next batch that does get
+ *  through, because the server never sees a send that didn't arrive. */
+export type BeaconDelivery = {
+  /** Events thrown away because delivery kept failing and the queue was full. */
+  dropped?: number;
+  /** Sends that failed before this one got through. */
+  failedSends?: number;
+};
+
 export type BeaconEnvelope = {
   v: 1;
   project: string;
   release?: string;
   environment?: string;
   events: BeaconEvent[];
+  delivery?: BeaconDelivery;
 };
 
 export type CaptureContext = {
@@ -1689,6 +1699,11 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     options.maxQueuedEvents ?? maxBatch * 10,
   );
   let deliveryFailures = 0;
+  // Failed sends and dropped events since the last delivery, reported with
+  // the next one. Kept apart from the backoff count, which a page leaving
+  // resets nothing in.
+  let unreportedFailedSends = 0;
+  let unreportedDropped = 0;
   let retryAfter = 0;
   const maxBreadcrumbs = options.maxBreadcrumbs ?? 30;
   const sampleRate = options.sampleRate ?? 1;
@@ -2091,6 +2106,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     // Backing off after a failure; leaving the page always tries.
     if (!useBeacon && Date.now() < retryAfter) return;
     const events = buffer.splice(0, buffer.length);
+    const failedSends = unreportedFailedSends;
+    const dropped = unreportedDropped;
     const envelope: BeaconEnvelope = {
       events,
       project: options.project,
@@ -2098,6 +2115,14 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       ...(options.release !== undefined ? { release: options.release } : {}),
       ...(options.environment !== undefined
         ? { environment: options.environment }
+        : {}),
+      ...(failedSends > 0 || dropped > 0
+        ? {
+            delivery: {
+              ...(dropped > 0 ? { dropped } : {}),
+              ...(failedSends > 0 ? { failedSends } : {}),
+            },
+          }
         : {}),
     };
     try {
@@ -2112,7 +2137,11 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       // has) ahead of newer events, bounded, and back off.
       buffer.unshift(...events);
       if (buffer.length > maxQueuedEvents)
-        buffer.splice(0, buffer.length - maxQueuedEvents);
+        unreportedDropped += buffer.splice(
+          0,
+          buffer.length - maxQueuedEvents,
+        ).length;
+      unreportedFailedSends += 1;
       deliveryFailures += 1;
       retryAfter =
         Date.now() +
@@ -2121,6 +2150,10 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     }
     deliveryFailures = 0;
     retryAfter = 0;
+    // Only what this envelope carried: a failure during the send adds to the
+    // next report instead of being lost.
+    unreportedFailedSends -= failedSends;
+    unreportedDropped -= dropped;
   };
 
   const flush = (useBeacon = false): Promise<void> => {
@@ -2206,7 +2239,10 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         ? { ...enriched, id: crypto.randomUUID() }
         : enriched,
     );
-    if (buffer.length > maxQueuedEvents) buffer.shift();
+    if (buffer.length > maxQueuedEvents) {
+      buffer.shift();
+      unreportedDropped += 1;
+    }
     if (buffer.length >= maxBatch) void flush();
   };
 

@@ -363,6 +363,43 @@ describe("capture + transport", () => {
     expect(second?.events[0]?.id).toBe(first?.events[0]?.id ?? "missing");
   });
 
+  test("the next delivery says what was dropped and how many sends failed", async () => {
+    let down = true;
+    const bodies: {
+      delivery?: { dropped?: number; failedSends?: number };
+      events: { message: string }[];
+    }[] = [];
+    const transport = async ({ body }: { body: string }) => {
+      bodies.push(JSON.parse(body));
+      if (down) throw new Error("ingest down");
+    };
+    const { beacon } = make({
+      flushIntervalMs: 50,
+      // The queue is never shorter than a batch.
+      maxBatch: 3,
+      maxQueuedEvents: 3,
+      transport,
+    });
+    track(beacon);
+    beacon.captureMessage("a");
+    beacon.captureMessage("b");
+    await expect(beacon.flush()).rejects.toThrow("ingest down");
+    for (const message of ["c", "d", "e"]) beacon.captureMessage(message);
+    down = false;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await beacon.flush();
+    expect(bodies[0]).not.toHaveProperty("delivery");
+    expect(bodies[1]?.delivery).toEqual({ dropped: 2, failedSends: 1 });
+    expect(bodies[1]?.events.map((event) => event.message)).toEqual([
+      "c",
+      "d",
+      "e",
+    ]);
+    beacon.captureMessage("f");
+    await beacon.flush();
+    expect(bodies[2]).not.toHaveProperty("delivery");
+  });
+
   test("the default transport resends server errors but not refusals", async () => {
     const original = globalThis.fetch;
     const statuses = [503, 400];

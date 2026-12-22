@@ -6,6 +6,21 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "The next delivery that gets through says what this page couldn't deliver: `delivery: { dropped, failedSends }` counts events dropped because the queue was full while sends kept failing, and sends that failed before it. `@absolutejs/errors` 0.14+ reports them in its health checks; older servers ignore the field.",
+					"symbols": [
+						"BeaconEnvelope",
+						"BeaconDelivery",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.7.0-beta.61"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Report clipped edges and a single recovery measurement for focused mobile controls",
 					"symbols": [
 						"BEACON_SDK_VERSION"
