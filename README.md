@@ -117,6 +117,12 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   excluding durations, counts, release ids, entity UUIDs, and collector stacks.
 - **Cause chains** — preserves nested `Error.cause` stacks and diagnostic fields
   in `extra.errorCauses`, including database driver error codes and details.
+- **Says what it couldn't deliver** — a failed batch is kept (same ids) and
+  sent again after a backoff, up to `maxQueuedEvents`. Past that the oldest
+  events are dropped, and the next delivery that gets through carries
+  `delivery: { dropped, failedSends }`, so the server learns about sends that
+  never arrived. `@absolutejs/errors` 0.14+ shows them under `errors_lost`
+  and `errors_browser_reports`. Older servers ignore the field.
 - **Sampling + redaction** — `sampleRate`, a `beforeSend(event)` hook
   (return `null` to drop), and default credential/context redaction after the
   hook so host customization cannot accidentally reintroduce secrets. URL
