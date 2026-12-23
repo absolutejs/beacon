@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Detect empty visible labels when marked as required, leaving optional cells alone",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.7.0-beta.65"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Detect likely UTF-8 decoding artifacts on explicitly marked visible labels without recording text",
 					"symbols": [

@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.64";
+export const BEACON_SDK_VERSION = "0.7.0-beta.65";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4774,16 +4774,21 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         const rect = scanRect(element);
         if (!visibleControlRect(element, rect, width, height)) continue;
         const text = element.textContent?.trim() ?? "";
-        const kind = /\[object Object\]/u.test(text)
-          ? "object"
-          : /^(?:null|undefined)$/u.test(text) ||
-              /\(\s*(?:null|undefined)\s*\)/u.test(text)
-            ? "missing"
-            : /(?:[\u00c2\u00c3][\u0080-\u00bf]|[\u00e0-\u00ef][\u0080-\u00bf]{2}|[\u00f0-\u00f4][\u0080-\u00bf]{3}|\ufffd)/u.test(
-                  text,
-                )
-              ? "encoding"
-              : null;
+        const required =
+          element.getAttribute(BEACON_ATTRIBUTE.CHECK_TEXT) === "required";
+        const kind =
+          required && !text
+            ? "empty"
+            : /\[object Object\]/u.test(text)
+              ? "object"
+              : /^(?:null|undefined)$/u.test(text) ||
+                  /\(\s*(?:null|undefined)\s*\)/u.test(text)
+                ? "missing"
+                : /(?:[\u00c2\u00c3][\u0080-\u00bf]|[\u00e0-\u00ef][\u0080-\u00bf]{2}|[\u00f0-\u00f4][\u0080-\u00bf]{3}|\ufffd)/u.test(
+                      text,
+                    )
+                  ? "encoding"
+                  : null;
         if (kind)
           reportScanIssue(
             element,
