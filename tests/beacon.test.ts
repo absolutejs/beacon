@@ -8482,6 +8482,47 @@ describe("ambient watchdog signals", () => {
     playlist.remove();
   });
 
+  test("reports only marked visible interpolation artifacts without label content", async () => {
+    const { beacon, sent } = makeWatchdogBeacon();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const add = (kind: string, text: string) => {
+      const label = document.createElement("span");
+      label.className = kind;
+      label.textContent = text;
+      label.setAttribute(BEACON_ATTRIBUTE.CHECK_TEXT, "");
+      setRect(label, rectOf(100, 240, 100, 144));
+      root.append(label);
+      return label;
+    };
+    try {
+      add("unmarked", "(null)").removeAttribute(BEACON_ATTRIBUTE.CHECK_TEXT);
+      add("hidden", "(null)").hidden = true;
+      add("ordinary", "An undefined variable");
+      add("allowed", "undefined").setAttribute("data-beacon-scan", "allow");
+      add("offscreen", "(null)").getBoundingClientRect = () =>
+        rectOf(100, 240, 20000, 20100);
+      add("editor", "(null)").setAttribute("contenteditable", "true");
+      await settle(beacon);
+      expect(signalsSent(sent, "malformed_text")).toHaveLength(0);
+      add("task", "PrivateNameExample (null)");
+      add("plain", "undefined");
+      add("object", "Owner [object Object]");
+      await settle(beacon);
+      await settle(beacon);
+      const events = signalsSent(sent, "malformed_text");
+      expect(events).toHaveLength(3);
+      expect(JSON.stringify(events)).not.toContain("PrivateNameExample");
+      expect(events.map((e) => e.tags?.artifact).sort()).toEqual([
+        "missing",
+        "missing",
+        "object",
+      ]);
+    } finally {
+      root.remove();
+    }
+  });
+
   test("does not report a control covered by browser-extension UI", async () => {
     const { beacon, sent } = makeWatchdogBeacon();
     const button = document.createElement("button");

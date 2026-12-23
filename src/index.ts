@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.62";
+export const BEACON_SDK_VERSION = "0.7.0-beta.63";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4754,6 +4754,42 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       }
     };
 
+    // Only inspect explicitly marked, visible plain-text labels. Never copy
+    // content or the matching substring into the event or its grouping key.
+    const scanForMalformedText = (): void => {
+      const width = document.documentElement.clientWidth;
+      const height = document.documentElement.clientHeight;
+      for (const element of document.querySelectorAll(
+        `[${BEACON_ATTRIBUTE.CHECK_TEXT}]`,
+      )) {
+        if (
+          element.childElementCount ||
+          isScanExempt(element) ||
+          element.closest(
+            "input,textarea,select,[contenteditable],code,pre,script,style",
+          ) ||
+          hasHiddenAncestor(element)
+        )
+          continue;
+        const rect = scanRect(element);
+        if (!visibleControlRect(element, rect, width, height)) continue;
+        const text = element.textContent?.trim() ?? "";
+        const kind = /\[object Object\]/u.test(text)
+          ? "object"
+          : /^(?:null|undefined)$/u.test(text) ||
+              /\(\s*(?:null|undefined)\s*\)/u.test(text)
+            ? "missing"
+            : null;
+        if (kind)
+          reportScanIssue(
+            element,
+            BEACON_SIGNAL.MALFORMED_TEXT,
+            "Malformed text in a marked label",
+            { artifact: kind },
+          );
+      }
+    };
+
     const scanForOcclusion = (): void => {
       if (typeof document.elementFromPoint !== "function") return;
       // While an overlay owns the page, covering the rest of it is the point.
@@ -5472,6 +5508,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           !visualViewportHorizontallyShifted();
         if (detectOverflow && geometryReady) scanForOverflow();
         if (detectControlCollision && geometryReady) scanForControlCollisions();
+        if (geometryReady) scanForMalformedText();
         if (detectOcclusion && geometryReady) scanForOcclusion();
         if (detectInvisibleText && geometryReady) scanForInvisibleText();
         if (detectThemeMismatch && geometryReady) scanForThemeMismatch();

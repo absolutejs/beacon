@@ -27,6 +27,7 @@ export const BEACON_SIGNAL = {
   HTTP_5XX: "http_5xx",
   HTTP_RESPONSE_FAILURE: "http_response_failure",
   INVISIBLE_TEXT: "invisible_text",
+  MALFORMED_TEXT: "malformed_text",
   EMBEDDED_CONTENT_STALLED: "embedded_content_stalled",
   LAYOUT_OVERFLOW: "layout_overflow",
   MAIN_THREAD_STALL: "main_thread_stall",
@@ -77,5 +78,6 @@ export const BEACON_ATTRIBUTE = {
   MEDIA: "data-beacon-media",
   OVERFLOW: "data-beacon-overflow",
   SCAN: "data-beacon-scan",
+  CHECK_TEXT: "data-beacon-check-text",
   THEME: "data-beacon-theme",
 } as const;

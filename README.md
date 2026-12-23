@@ -530,3 +530,7 @@ The default transport falls back to keepalive fetch if the browser refuses or
 throws while queueing the beacon. Authenticated transports continue using fetch
 because `sendBeacon` cannot set the key header. Delivery remains best-effort;
 queue acceptance is not confirmation that the server received the event.
+
+### Check generated labels
+
+Add `data-beacon-check-text` to a plain-text element that displays a generated label. When UX signals are enabled, settled layout scans report `malformed_text` for a visible marked label containing `(null)`, `(undefined)`, `[object Object]` or an entire value of `null` or `undefined`. The detector records a category and normal element diagnostics without adding the label text. Use static classes and IDs. Leave user content and technical examples unmarked. Nested markup, editable controls and exempt subtrees are skipped.

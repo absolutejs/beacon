@@ -5,6 +5,21 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Mark generated labels with data-beacon-check-text to detect visible interpolation artifacts without including the label text in the report.",
+					"symbols": [
+						"BEACON_ATTRIBUTE",
+						"BEACON_SDK_VERSION",
+						"BEACON_SIGNAL"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.7.0-beta.63"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Text under a running transition (a theme switch easing a background while the ink changes at once) is measured once it settles, up to three retries 250 ms apart, instead of being reported mid-transition; outlined or background-clipped text with a transparent fill no longer counts as invisible.",
 					"symbols": [
