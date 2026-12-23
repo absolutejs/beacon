@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   browserReportEvent,
+  cspDestinationGroup,
   browserReportingDocument,
   correlateBrowserDeprecation,
 } from "../src/reporting";
@@ -399,4 +400,58 @@ test("document-scoped deprecation ids pair native and observer reports without i
     "saved",
   );
   expect(() => browserReportingDocument("//external.test")).toThrow();
+});
+
+test("inline style groups separate pages and sources across native, live and cached reports", () => {
+  const native = (path: string, sourceFile: string, disposition = "enforce") =>
+    browserReportEvent({
+      type: "csp-violation",
+      url: "https://app.test" + path,
+      body: {
+        blockedURL: "inline",
+        effectiveDirective: "style-src-elem",
+        sourceFile,
+        disposition,
+      },
+    });
+  const home = native("/", "/pptr");
+  expect(home?.message).toContain("home — pptr");
+  const intake = native("/portal/intake?private", "/app.js");
+  expect(intake?.groupingKey).not.toBe(
+    native("/portal/credits", "/app.js")?.groupingKey,
+  );
+  expect(intake?.groupingKey).not.toBe(
+    native("/portal/intake", "/pptr")?.groupingKey,
+  );
+  expect(intake?.groupingKey).not.toBe(
+    native("/portal/intake", "/app.js", "report")?.groupingKey,
+  );
+  expect(intake?.groupingKey).toBe(
+    native("/portal/intake#secret", "/app.js")?.groupingKey,
+  );
+  const live = {
+    signal: "csp_violation",
+    directive: "style-src-elem",
+    disposition: "enforce",
+    blockedUri: "inline",
+    sourceFile: "/app.js",
+    url: "/portal/intake",
+  };
+  const group = cspDestinationGroup(
+    live,
+    "beacon-signal:csp_violation:1234567890abcdef",
+  );
+  expect(group?.groupingKey).toBe(intake?.groupingKey);
+  expect(JSON.stringify(group)).not.toContain("intake");
+  expect(cspDestinationGroup(live, "custom")?.groupingKey).toBeUndefined();
+  expect(
+    cspDestinationGroup({ ...live, directive: "script-src" }, undefined),
+  ).toBeUndefined();
+  expect(
+    cspDestinationGroup(
+      intake?.tags ?? {},
+      "browser-report:csp-violation:style-src-elem",
+      "inline",
+    )?.groupingKey,
+  ).toBe(intake?.groupingKey);
 });

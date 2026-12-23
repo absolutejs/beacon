@@ -115,14 +115,7 @@ export const cspDestinationGroup = (
   )
     return;
   const raw = live ? tags.blockedUri : blockedURL;
-  if (typeof raw !== "string" || !/^(?:https?|wss?):\/\//iu.test(raw)) return;
-  let origin: string;
-  try {
-    origin = new URL(raw).origin;
-  } catch {
-    return;
-  }
-  if (origin === "null" || origin.length > 300) return;
+  if (typeof raw !== "string") return;
   const directive = rawDirective.toLowerCase();
   const extension =
     tags.reportSource === "extension" || !!cspExtensionScheme(tags.sourceFile);
@@ -134,7 +127,46 @@ export const cspDestinationGroup = (
     tags.disposition === "enforce" || tags.disposition === "report"
       ? tags.disposition
       : "unknown";
-  const key = prefix + ":" + mode + ":" + identityDigest(origin);
+  let origin: string;
+  let destination: string;
+  let identity: string;
+  if (raw === "inline" && /^style-src(?:-elem|-attr)?$/u.test(directive)) {
+    const path = reportPath(live ? tags.url : tags.sourcePath);
+    // Never put dynamic route values, CSS samples or source URLs in issue titles.
+    const route = path
+      .split("/")
+      .slice(0, 3)
+      .map((part) => (/^[a-z][a-z-]{0,39}$/iu.test(part) ? part : ""))
+      .join("/");
+    const page =
+      path === "/" ? "home" : "page-" + identityDigest(route).slice(0, 8);
+    const source = extension
+      ? "extension"
+      : reportPath(tags.sourceFile) === "/pptr"
+        ? "pptr"
+        : tags.reportSource === "third-party"
+          ? "third-party"
+          : tags.reportSource === "first-party"
+            ? "first-party"
+            : typeof tags.sourceFile === "string" &&
+                tags.sourceFile.startsWith("/")
+              ? "first-party"
+              : "unknown";
+    origin = "inline";
+    identity = "inline:" + page + ":" + source;
+    destination = "inline — " + page + " — " + source;
+  } else {
+    if (!/^(?:https?|wss?):\/\//iu.test(raw)) return;
+    try {
+      origin = new URL(raw).origin;
+    } catch {
+      return;
+    }
+    if (origin === "null" || origin.length > 300) return;
+    identity = identityDigest(origin);
+    destination = origin;
+  }
+  const key = prefix + ":" + mode + ":" + identity;
   const defaultKey =
     groupingKey === undefined ||
     groupingKey === key ||
@@ -155,7 +187,7 @@ export const cspDestinationGroup = (
     ...(defaultKey
       ? {
           groupingKey: key,
-          message: label + " " + directive + " — " + mode + " — " + origin,
+          message: label + " " + directive + " — " + mode + " — " + destination,
         }
       : {}),
     tags: safeTags,

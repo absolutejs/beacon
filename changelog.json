@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Separate inline style violations by page family, enforcement mode and source category",
+					"symbols": [
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.7.0-beta.66"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Detect empty visible labels when marked as required, leaving optional cells alone",
 					"symbols": [
