@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Group simultaneous static image failures with per-file browser diagnostics when enabled",
+					"symbols": [
+						"BEACON_SDK_VERSION",
+						"BeaconInstrumentation"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.7.0-beta.67"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Separate inline style violations by page family, enforcement mode and source category",
 					"symbols": [
