@@ -138,6 +138,12 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
 - **Resource policy** — `instrument.resourceErrors` accepts a predicate so
   expected failures such as optional cross-origin images can become grouped
   warnings while same-origin assets and critical scripts/styles remain errors.
+- Use `instrument.imageFailureGroup` to return a stable public category for
+  same-origin static images. Leave private paths out. Beacon combines up to
+  32 distinct paths on the same page within one second and retains the highest
+  severity. Single failures retain their own URL without query or fragment.
+  `extra.imageFailures` includes the path and available browser timing, HTTP
+  and connectivity evidence. Missing status leaves the cause unknown.
 - **Replay seam** — `getReplayId()` stamps each event with the active
   session-replay id (wired by `@absolutejs/replay`).
 - **5xx correlation** — fetch and XHR server-error signals preserve the request

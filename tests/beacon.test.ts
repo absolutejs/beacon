@@ -2024,6 +2024,106 @@ describe("auto-instrumentation", () => {
     script.remove();
   });
 
+  test("opt-in image bursts retain safe evidence and distinguish isolated failures", async () => {
+    const previousUrl = location.href;
+    location.href = "https://app.test/";
+    try {
+      const { beacon, sent } = make({
+        maxBatch: 1,
+        instrument: {
+          ...ALL_OFF,
+          globalErrors: true,
+          imageFailureGroup: () => "home",
+          resourceErrors: (f) =>
+            f.url?.includes("press/") ? "warning" : "error",
+        },
+      });
+      track(beacon);
+      const fail = (source: string) => {
+        const img = document.createElement("img");
+        img.src = source;
+        document.body.append(img);
+        img.dispatchEvent(new Event("error"));
+        img.remove();
+      };
+      const burst = async () => {
+        for (let i = 0; i < 12; i++)
+          fail("/press/logo-" + i + ".svg?secret=do-not-capture");
+        fail("/brand.png#private");
+        fail("/brand-dark.png");
+        await beacon.flush();
+      };
+      await burst();
+      expect(sent.flatMap((s) => s.events)).toHaveLength(1);
+      const event = sent[0]?.events[0];
+      expect(event?.extra?.imageFailures).toHaveLength(14);
+      expect(event?.level).toBe("error");
+      expect(event?.groupingKey).toBe("image-load:home:error");
+      expect(event?.tags?.resourceUrl).toBeUndefined();
+      expect(JSON.stringify(sent)).not.toContain("do-not-capture");
+      expect(JSON.stringify(sent)).not.toContain("#private");
+      fail("/press/a.png");
+      await beacon.flush();
+      expect(sent.at(-1)?.events[0]?.level).toBe("warning");
+      expect(sent.at(-1)?.events[0]?.message).toContain("/press/a.png");
+      fail("/brand.png");
+      fail("/brand.png");
+      await beacon.close();
+      expect(sent.at(-1)?.events[0]?.groupingKey).toBeUndefined();
+      expect(sent.at(-1)?.events[0]?.message).toContain("/brand.png");
+      expect(sent).toHaveLength(3);
+    } finally {
+      location.href = previousUrl;
+    }
+  });
+  test("image groups respect navigation, lifecycle, resource policy and transport timers", async () => {
+    const previousUrl = location.href;
+    location.href = "https://app.test/";
+    try {
+      const { beacon, sent } = make({
+        flushIntervalMs: 15,
+        instrument: {
+          ...ALL_OFF,
+          globalErrors: true,
+          imageFailureGroup: () => "gallery",
+          resourceErrors: (f) =>
+            f.url?.includes("ignored") ? false : "warning",
+        },
+      });
+      track(beacon);
+      const fail = (src: string) => {
+        const img = document.createElement("img");
+        img.src = src;
+        document.body.append(img);
+        img.dispatchEvent(new Event("error"));
+        img.remove();
+      };
+      fail("/press/a.png");
+      await new Promise((r) => setTimeout(r, 35));
+      fail("/press/b.png");
+      fail("/ignored.png");
+      window.dispatchEvent(new Event("pagehide"));
+      await tick();
+      expect(sent.flatMap((s) => s.events)).toHaveLength(1);
+      expect(sent[0]?.events[0]?.groupingKey).toBe(
+        "image-load:gallery:warning",
+      );
+      expect(sent[0]?.events[0]?.extra?.imageFailures).toHaveLength(2);
+      fail("/first.png");
+      const prev = location.href;
+      history.pushState({}, "", "/second");
+      fail("/second.png");
+      history.replaceState({}, "", prev);
+      await beacon.flush();
+      expect(sent.flatMap((s) => s.events).map((e) => e.groupingKey)).toEqual([
+        "image-load:gallery:warning",
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      location.href = previousUrl;
+    }
+  });
   test("resourceErrors can downgrade and group an expected resource failure", async () => {
     const sent: BeaconEnvelope[] = [];
     const failures: Array<{

@@ -1,3 +1,4 @@
+import { imageEvidence, imageWindow } from "./imageFailures";
 import { cspExtensionScheme } from "./cspExtension";
 import {
   browserReportEvent,
@@ -45,7 +46,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.66";
+export const BEACON_SDK_VERSION = "0.7.0-beta.67";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -149,6 +150,9 @@ export type BeaconInstrumentation = {
    */
   resourceErrors?:
     boolean | ((failure: BeaconResourceFailure) => "error" | "warning" | false);
+  /** Opt in for same-origin static images. Return a stable, public category
+   * or undefined to retain the default per-resource handling. */
+  imageFailureGroup?: (failure: BeaconResourceFailure) => string | undefined;
   /** `unhandledrejection` events. Default true. */
   unhandledRejections?: boolean;
   /** Breadcrumb `console.error` / `console.warn`. Default true. */
@@ -2160,6 +2164,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   };
 
   const flush = (useBeacon = false): Promise<void> => {
+    if (useBeacon) drainImages();
     const delivery = sendBuffered(useBeacon);
     // Timers, lifecycle listeners and effect cleanup fire and forget. Mark
     // the rejection handled so telemetry cannot become a new app error.
@@ -2233,10 +2238,25 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
     return redact ? redactBeaconEvent(safe) : safe;
   };
 
-  const push = (event: BeaconEvent): void => {
+  const push = (
+    event: BeaconEvent,
+    image?: { group: string; path: string },
+  ): void => {
     if (filterKnownNoise && isKnownBeaconNoise(event)) return;
     const enriched = enrich(event);
     if (enriched === null) return;
+    if (
+      image &&
+      enriched.groupingKey === undefined &&
+      enriched.extra?.imageFailures instanceof Array
+    ) {
+      images.add(enriched, image.group, image.path);
+      return;
+    }
+    enqueue(enriched);
+  };
+
+  const enqueue = (enriched: BeaconEvent) => {
     buffer.push(
       enriched.id === undefined
         ? { ...enriched, id: crypto.randomUUID() }
@@ -2246,9 +2266,19 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       buffer.shift();
       unreportedDropped += 1;
     }
-    if (buffer.length >= maxBatch) void flush();
+    if (buffer.length >= maxBatch && !drainingImages) void flush();
   };
 
+  let drainingImages = false;
+  const images = imageWindow(enqueue);
+  const drainImages = () => {
+    drainingImages = true;
+    try {
+      images.drain();
+    } finally {
+      drainingImages = false;
+    }
+  };
   const captureException: Beacon["captureException"] = (
     error,
     context = {},
@@ -3709,6 +3739,43 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             : "error";
       if (resourceLevel === false) return;
       const warning = resourceLevel === "warning";
+      if (
+        resourceType === "img" &&
+        resourceUrl &&
+        !failure.crossOrigin &&
+        instrument.imageFailureGroup
+      ) {
+        const group = instrument.imageFailureGroup(failure);
+        let url: URL | undefined;
+        try {
+          url = new URL(resourceUrl, location.href);
+        } catch {}
+        if (
+          group &&
+          /^[a-zA-Z0-9_-]{1,64}$/.test(group) &&
+          url &&
+          url.origin === location.origin &&
+          /^https?:$/.test(url.protocol)
+        ) {
+          const evidence = imageEvidence(url);
+          const safeUrl = url.origin + evidence.path;
+          push(
+            {
+              name: warning ? "ResourceLoadWarning" : "ResourceLoadError",
+              level: resourceLevel,
+              message: "Failed to load img resource: " + safeUrl,
+              tags: {
+                resourceUrl: safeUrl,
+                resourceType,
+                resourceTarget: "img",
+              },
+              extra: { imageFailures: [evidence] },
+            },
+            { group, path: evidence.path },
+          );
+          return;
+        }
+      }
       // Warning titles deliberately omit the full URL. The URL remains in tags,
       // while the stable provider-level message groups an image grid's many
       // failed URLs into one issue instead of one issue per asset.
@@ -9117,12 +9184,16 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       for (const cleanup of cleanups.splice(0, cleanups.length)) cleanup();
       return flush(true);
     },
-    flush: (options) => flush(options?.useBeacon === true),
+    flush: (options) => {
+      drainImages();
+      return flush(options?.useBeacon === true);
+    },
     observeCapability,
     setTags: (next) => {
       tags = { ...tags, ...next };
     },
     setUser: (next) => {
+      images.drain();
       user = next ?? undefined;
     },
   };
