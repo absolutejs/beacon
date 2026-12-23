@@ -8833,6 +8833,68 @@ describe("ambient watchdog signals", () => {
     },
   );
 
+  test("outlined text with a transparent fill is not invisible", async () => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "Blueprint outline";
+    paragraph.style.color = "transparent";
+    paragraph.style.setProperty("-webkit-text-stroke-width", "0.55px");
+    paragraph.style.setProperty(
+      "-webkit-text-stroke-color",
+      "rgba(150, 205, 255, 0.78)",
+    );
+    setRect(paragraph, rectOf(0, 200, 0, 40));
+    document.body.style.backgroundColor = "rgb(11, 18, 32)";
+    document.body.append(paragraph);
+    try {
+      const { beacon, sent } = makeWatchdogBeacon();
+      await settle(beacon);
+      expect(signalsSent(sent, "invisible_text")).toHaveLength(0);
+      await beacon.close();
+    } finally {
+      paragraph.remove();
+      document.body.style.backgroundColor = "";
+    }
+  });
+
+  test("text under a running transition is measured once it settles", async () => {
+    const header = document.createElement("header");
+    const button = document.createElement("button");
+    button.textContent = "History";
+    button.style.color = "rgb(15, 27, 45)";
+    button.style.backgroundColor = "rgb(27, 38, 53)";
+    header.append(button);
+    setRect(button, rectOf(0, 120, 0, 34));
+    document.body.append(header);
+    let running = true;
+    const transition = {
+      effect: { getTiming: () => ({ iterations: 1 }), target: button },
+      get playState() {
+        return running ? "running" : "finished";
+      },
+    };
+    const original = Object.getOwnPropertyDescriptor(document, "getAnimations");
+    Object.defineProperty(document, "getAnimations", {
+      configurable: true,
+      value: () => [transition] as unknown as Animation[],
+    });
+    try {
+      const { beacon, sent } = makeWatchdogBeacon();
+      await settle(beacon);
+      expect(signalsSent(sent, "invisible_text")).toHaveLength(0);
+      // The background finishes on the dark color with the ink still dark:
+      // now it really is invisible, and the retried scan says so.
+      running = false;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await beacon.flush();
+      expect(signalsSent(sent, "invisible_text")).toHaveLength(1);
+      await beacon.close();
+    } finally {
+      if (original) Object.defineProperty(document, "getAnimations", original);
+      else Reflect.deleteProperty(document, "getAnimations");
+      header.remove();
+    }
+  });
+
   test("converts a repeated fallback color once per scan and rechecks it after resize", async () => {
     const buttons = Array.from({ length: 8 }, (_, index) => {
       const button = document.createElement("button");

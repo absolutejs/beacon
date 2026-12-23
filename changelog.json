@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Text under a running transition (a theme switch easing a background while the ink changes at once) is measured once it settles, up to three retries 250 ms apart, instead of being reported mid-transition; outlined or background-clipped text with a transparent fill no longer counts as invisible.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.7.0-beta.62"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "The next delivery that gets through says what this page couldn't deliver: `delivery: { dropped, failedSends }` counts events dropped because the queue was full while sends kept failing, and sends that failed before it. `@absolutejs/errors` 0.14+ reports them in its health checks; older servers ignore the field.",
 					"symbols": [
