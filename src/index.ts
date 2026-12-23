@@ -1758,6 +1758,9 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
   const CONTROL_COLLISION_OVERLAP_TOLERANCE_PX = 1;
   const INVISIBLE_TEXT_SAMPLE_LIMIT = 40;
   const INVISIBLE_TEXT_CONTRAST_MAX = 1.2;
+  const INVISIBLE_TEXT_TRANSITION_RETRIES = 3;
+  // Longer than a typical UI transition (150-200 ms).
+  const INVISIBLE_TEXT_TRANSITION_RETRY_MS = 250;
   const THEME_SURFACE_SAMPLE_LIMIT = 200;
   const THEME_MISMATCH_DEFAULT_MIN_AREA = 10000;
   const THEME_MISMATCH_CONTROL_DEFAULT_MIN_AREA = 1500;
@@ -5041,7 +5044,56 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
 
       return null;
     };
+    // A theme switch changes text color at once while a background eases in
+    // over its transition, so a scan in between measures the new ink on the
+    // old background (Studio's header, dark to light, 12-22). Elements under
+    // a running transition are measured on the next scan instead.
+    const runningTransitionTargets = (): Element[] => {
+      if (typeof document.getAnimations !== "function") return [];
+      const targets: Element[] = [];
+      for (const animation of document.getAnimations()) {
+        if (animation.playState !== "running") continue;
+        const effect = animation.effect as
+          (AnimationEffect & { target?: Element | null }) | null;
+        if (effect === null || typeof effect.getTiming !== "function") continue;
+        // Endless animations (spinners, shimmer) never settle; only a
+        // finite change is worth waiting out.
+        if (effect.getTiming().iterations === Infinity) continue;
+        if (effect.target instanceof Element) targets.push(effect.target);
+      }
+      return targets;
+    };
+    let invisibleTextRetries = 0;
+    let invisibleTextRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    cleanups.push(() => {
+      if (invisibleTextRetryTimer !== undefined)
+        clearTimeout(invisibleTextRetryTimer);
+    });
+
+    // Outlined or background-clipped text paints with a transparent fill on
+    // purpose (the landing page's blueprint reveal); it is not invisible.
+    const paintsTransparentTextVisibly = (
+      style: CSSStyleDeclaration,
+    ): boolean => {
+      const clip =
+        style.backgroundClip ||
+        (style as CSSStyleDeclaration & { webkitBackgroundClip?: string })
+          .webkitBackgroundClip ||
+        "";
+      if (clip.includes("text")) return true;
+      const strokeWidth = Number.parseFloat(
+        style.getPropertyValue("-webkit-text-stroke-width") || "0",
+      );
+      if (!(strokeWidth > 0)) return false;
+      const stroke = parseColor(
+        style.getPropertyValue("-webkit-text-stroke-color") || "",
+      );
+      return stroke !== null && stroke.a >= 0.05;
+    };
+
     const scanForInvisibleText = (): void => {
+      const transitioning = runningTransitionTargets();
+      let deferred = false;
       const viewportWidth = document.documentElement.clientWidth;
       const viewportHeight = document.documentElement.clientHeight;
       const priorityCandidates = document.querySelectorAll(
@@ -5056,7 +5108,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       ];
       let sampled = 0;
       for (const element of candidates) {
-        if (sampled >= INVISIBLE_TEXT_SAMPLE_LIMIT) return;
+        if (sampled >= INVISIBLE_TEXT_SAMPLE_LIMIT) break;
         if (isScanExempt(element)) continue;
         if ((element.textContent ?? "").trim() === "") continue;
         const rect = scanRect(element);
@@ -5072,12 +5124,18 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
         const style = scanStyle(element);
         // Transitions legitimately pass through opacity 0.
         if (Number(style.opacity || "1") < 0.1) continue;
+        if (transitioning.some((target) => target.contains(element))) {
+          deferred = true;
+          continue;
+        }
         const foreground = parseColor(style.color);
         if (foreground === null) continue;
         sampled += 1;
         const background = effectiveBackground(element);
         if (background === null) continue;
-        const transparentText = foreground.a < 0.05;
+        const transparentText =
+          foreground.a < 0.05 && !paintsTransparentTextVisibly(style);
+        if (foreground.a < 0.05 && !transparentText) continue;
         const contrast = ((): number => {
           const fgLuminance = relativeLuminance(foreground);
           const bgLuminance = relativeLuminance(background);
@@ -5099,6 +5157,20 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             foreground: style.color,
           },
         );
+      }
+      // Measure what was mid-transition once it settles; a few tries at
+      // most, so an element that keeps transitioning can't loop the scan.
+      if (!deferred) {
+        invisibleTextRetries = 0;
+      } else if (
+        invisibleTextRetries < INVISIBLE_TEXT_TRANSITION_RETRIES &&
+        invisibleTextRetryTimer === undefined
+      ) {
+        invisibleTextRetries += 1;
+        invisibleTextRetryTimer = setTimeout(() => {
+          invisibleTextRetryTimer = undefined;
+          overflowScanOnNavigation?.();
+        }, INVISIBLE_TEXT_TRANSITION_RETRY_MS);
       }
     };
 
