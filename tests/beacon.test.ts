@@ -8499,21 +8499,26 @@ describe("ambient watchdog signals", () => {
       add("unmarked", "(null)").removeAttribute(BEACON_ATTRIBUTE.CHECK_TEXT);
       add("hidden", "(null)").hidden = true;
       add("ordinary", "An undefined variable");
+      add("unicode", "Sören 李明 JOÃO José 🌿");
+      add("untagged", "SÃ¶ren").removeAttribute(BEACON_ATTRIBUTE.CHECK_TEXT);
       add("allowed", "undefined").setAttribute("data-beacon-scan", "allow");
       add("offscreen", "(null)").getBoundingClientRect = () =>
         rectOf(100, 240, 20000, 20100);
       add("editor", "(null)").setAttribute("contenteditable", "true");
       await settle(beacon);
       expect(signalsSent(sent, "malformed_text")).toHaveLength(0);
+      add("encoding", "PrivateNameExample SÃ¶ren");
       add("task", "PrivateNameExample (null)");
       add("plain", "undefined");
       add("object", "Owner [object Object]");
       await settle(beacon);
       await settle(beacon);
       const events = signalsSent(sent, "malformed_text");
-      expect(events).toHaveLength(3);
+      expect(events).toHaveLength(4);
       expect(JSON.stringify(events)).not.toContain("PrivateNameExample");
+      expect(JSON.stringify(events)).not.toContain("SÃ¶ren");
       expect(events.map((e) => e.tags?.artifact).sort()).toEqual([
+        "encoding",
         "missing",
         "missing",
         "object",
