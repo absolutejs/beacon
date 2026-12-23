@@ -294,6 +294,7 @@ entry point does not initialize Beacon, send telemetry, or import the main SDK.
   browser-API rejection while preserving normal promise behavior. Crash reports
   require the server-side Reporting API receiver in `@absolutejs/errors` because
   the page cannot execute after its browser process crashes.
+- **Inline style reports** — Separate by disposition, page family and source category. Page identities use a short digest of the first two normalized path segments. The pptr label identifies a source path, not a verified browser identity.
 - **CSP destinations** — For HTTP(S) and WebSocket targets, native reports
   and live policy events share an issue per directive, enforcement mode,
   blocked origin and extension attribution. Paths, credentials, query strings,

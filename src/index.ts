@@ -45,7 +45,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.65";
+export const BEACON_SDK_VERSION = "0.7.0-beta.66";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -2990,7 +2990,40 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       const blockedUri =
         cspExtensionScheme(violation.blockedURI) ??
         (violation.blockedURI || "unknown");
-      const key = `${extension ? "extension" : "web"}|${directive}|${blockedUri}`;
+      const inlineStyle =
+        blockedUri === "inline" &&
+        /^style-src(?:-elem|-attr)?$/iu.test(directive);
+      const pagePath = shortUrl(location.href);
+      const sourceKind = extension
+        ? "extension"
+        : !sourceFile
+          ? "unavailable"
+          : (() => {
+              try {
+                return new URL(sourceFile, location.href).origin ===
+                  location.origin
+                  ? "first-party"
+                  : "third-party";
+              } catch {
+                return "unavailable";
+              }
+            })();
+      const key =
+        (inlineStyle
+          ? cspDestinationGroup(
+              {
+                signal: BEACON_SIGNAL.CSP_VIOLATION,
+                directive,
+                blockedUri,
+                disposition: violation.disposition,
+                url: pagePath,
+                sourceFile,
+                reportSource: sourceKind,
+              },
+              undefined,
+            )?.groupingKey
+          : undefined) ??
+        `${extension ? "extension" : "web"}|${directive}|${blockedUri}`;
       if (reportedViolations.has(key)) return;
       reportedViolations.add(key);
       emitSignal(
@@ -3002,7 +3035,11 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           directive,
           disposition: violation.disposition,
           signal: BEACON_SIGNAL.CSP_VIOLATION,
-          ...(extension ? { reportSource: "extension" } : {}),
+          ...(inlineStyle
+            ? { url: pagePath, reportSource: sourceKind }
+            : extension
+              ? { reportSource: "extension" }
+              : {}),
           ...(sourceFile ? { sourceFile } : {}),
           ...(violation.lineNumber > 0
             ? { sourceLine: String(violation.lineNumber) }
