@@ -8,7 +8,8 @@
 					"kind": "fixed",
 					"summary": "Text under a running transition (a theme switch easing a background while the ink changes at once) is measured once it settles, up to three retries 250 ms apart, instead of being reported mid-transition; outlined or background-clipped text with a transparent fill no longer counts as invisible.",
 					"symbols": [
-						"invisible text"
+						"createBeacon",
+						"BEACON_SDK_VERSION"
 					]
 				}
 			],
