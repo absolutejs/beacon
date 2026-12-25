@@ -46,7 +46,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.67";
+export const BEACON_SDK_VERSION = "0.7.0-beta.68";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -4588,12 +4588,15 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       first: Element,
       second: Element,
     ): boolean => {
-      const firstGroup = first.closest(INTENTIONAL_CONTROL_GROUP_SELECTOR);
+      // A tree nests a group per open branch; its rows are one stack all the same.
+      return [
+        INTENTIONAL_CONTROL_GROUP_SELECTOR,
+        '[role="tree"], [role="listbox"]',
+      ].some((selector) => {
+        const group = first.closest(selector);
 
-      return (
-        firstGroup !== null &&
-        firstGroup === second.closest(INTENTIONAL_CONTROL_GROUP_SELECTOR)
-      );
+        return group !== null && group === second.closest(selector);
+      });
     };
 
     // Shapes in one drawing (donut segments, chart bars, map regions) are hit
@@ -4716,6 +4719,49 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
       };
     };
 
+    const pinnedAncestor = (element: Element): Element | null => {
+      let current: Element | null = element;
+      while (
+        current !== null &&
+        !["fixed", "sticky"].includes(scanStyle(current).position)
+      ) {
+        current = current.parentElement;
+      }
+
+      return current;
+    };
+
+    // Content scrolls beneath a pinned header or footer by design. What is
+    // under one is reachable as long as the page can still scroll it clear:
+    // up past a header, or down past a footer. A control pinned under another
+    // bar, or resting under a footer with no scroll left, stays covered.
+    const scrollsClearOfPinned = (
+      control: Element,
+      cover: Element,
+    ): boolean => {
+      if (pinnedAncestor(cover) === null || pinnedAncestor(control) !== null)
+        return false;
+      const viewportHeight = document.documentElement.clientHeight;
+      const controlRect = scanRect(control);
+      const coverRect = scanRect(cover);
+      const upward = coverRect.bottom - controlRect.top;
+      const downward = controlRect.bottom - coverRect.top;
+      const fitsBelow = coverRect.bottom + controlRect.height <= viewportHeight;
+      const fitsAbove = coverRect.top >= controlRect.height;
+      const page = document.scrollingElement ?? document.documentElement;
+
+      return [nearestScrollGeometry(control), page].some(
+        (scroller) =>
+          scroller !== undefined &&
+          ((fitsBelow && scroller.scrollTop >= upward) ||
+            (fitsAbove &&
+              scroller.scrollHeight -
+                scroller.clientHeight -
+                scroller.scrollTop >=
+                downward)),
+      );
+    };
+
     const scanForControlCollisions = (): void => {
       const viewportWidth = document.documentElement.clientWidth;
       const viewportHeight = document.documentElement.clientHeight;
@@ -4781,6 +4827,12 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
             if (
               first.element.parentElement === second.element.parentElement &&
               (first.positioned || second.positioned)
+            ) {
+              continue;
+            }
+            if (
+              scrollsClearOfPinned(first.element, second.element) ||
+              scrollsClearOfPinned(second.element, first.element)
             ) {
               continue;
             }
@@ -4939,7 +4991,8 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           crossesDialogBoundary(control, top) ||
           // Browser extensions may inject their own UI above the document.
           // The application cannot repair or safely attribute that occlusion.
-          isExtensionOwnedCover(top)
+          isExtensionOwnedCover(top) ||
+          scrollsClearOfPinned(control, top)
         ) {
           continue;
         }

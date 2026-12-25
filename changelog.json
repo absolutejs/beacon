@@ -5,6 +5,27 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "A control scrolled beneath a pinned header or footer is no longer reported as covered or colliding while scrolling can still reveal it",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				},
+				{
+					"kind": "fixed",
+					"summary": "Rows of one tree or listbox may touch, across its nested branches",
+					"symbols": [
+						"createBeacon"
+					]
+				}
+			],
+			"date": "2026-12-25",
+			"version": "0.7.0-beta.68"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Group simultaneous static image failures with per-file browser diagnostics when enabled",
 					"symbols": [

@@ -8229,6 +8229,106 @@ describe("ambient watchdog signals", () => {
     spinner.remove();
   });
 
+  test("rows of one tree may touch across its branches", async () => {
+    const { beacon, sent } = makeWatchdogBeacon();
+    const tree = document.createElement("div");
+    tree.setAttribute("role", "tree");
+    const folder = document.createElement("button");
+    setRect(folder, rectOf(0, 200, 100, 130));
+    const branch = document.createElement("div");
+    branch.setAttribute("role", "group");
+    const file = document.createElement("button");
+    setRect(file, rectOf(0, 200, 130, 160));
+    branch.append(file);
+    tree.append(folder, branch);
+    document.body.append(tree);
+    try {
+      await settle(beacon);
+      expect(signalsSent(sent, "control_collision")).toHaveLength(0);
+      tree.removeAttribute("role");
+      await settle(beacon);
+      expect(signalsSent(sent, "control_collision")).toHaveLength(1);
+    } finally {
+      tree.remove();
+      await beacon.close();
+    }
+  });
+
+  test("a control under a pinned bar counts only when scrolling cannot reveal it", async () => {
+    const covered = async (options: {
+      bar: { bottom: number; top: number };
+      scrollHeight: number;
+      scrollTop: number;
+    }) => {
+      const { beacon, sent } = makeWatchdogBeacon();
+      const control = document.createElement("button");
+      control.className = "buy-now";
+      setRect(
+        control,
+        rectOf(100, 200, options.bar.top + 10, options.bar.top + 50),
+      );
+      const bar = document.createElement("div");
+      bar.className = "pinned-bar";
+      bar.style.position = "fixed";
+      setRect(bar, rectOf(0, VIEWPORT_W, options.bar.top, options.bar.bottom));
+      const action = document.createElement("button");
+      action.className = "bar-action";
+      setRect(
+        action,
+        rectOf(150, 260, options.bar.top + 5, options.bar.top + 45),
+      );
+      bar.append(action);
+      document.body.append(control, bar);
+      const root = document.documentElement;
+      const measures = {
+        clientHeight: VIEWPORT_H,
+        scrollHeight: options.scrollHeight,
+        scrollTop: options.scrollTop,
+      };
+      const page = document.scrollingElement ?? root;
+      for (const [name, value] of Object.entries(measures))
+        Object.defineProperty(page, name, { configurable: true, value });
+      const originalFromPoint = document.elementFromPoint;
+      document.elementFromPoint = () => bar;
+      try {
+        await settle(beacon);
+        return (
+          signalsSent(sent, "occluded_control").filter(
+            (event) => event.tags?.target === "button.buy-now",
+          ).length + signalsSent(sent, "control_collision").length
+        );
+      } finally {
+        document.elementFromPoint = originalFromPoint;
+        for (const name of ["scrollHeight", "scrollTop"])
+          Reflect.deleteProperty(page, name);
+        control.remove();
+        bar.remove();
+        await beacon.close();
+      }
+    };
+    const header = { bottom: 60, top: 0 };
+    const footer = { bottom: VIEWPORT_H, top: VIEWPORT_H - 60 };
+    const tall = VIEWPORT_H * 3;
+
+    expect(
+      await covered({ bar: header, scrollHeight: tall, scrollTop: 700 }),
+    ).toBe(0);
+    expect(
+      await covered({ bar: footer, scrollHeight: tall, scrollTop: 0 }),
+    ).toBe(0);
+    // Nothing left to scroll: the control really is out of reach.
+    expect(
+      await covered({ bar: header, scrollHeight: tall, scrollTop: 0 }),
+    ).toBe(2);
+    expect(
+      await covered({
+        bar: footer,
+        scrollHeight: tall,
+        scrollTop: tall - VIEWPORT_H,
+      }),
+    ).toBe(2);
+  });
+
   test("reports a control fully covered by an unrelated element", async () => {
     const { beacon, sent } = makeWatchdogBeacon();
     const button = document.createElement("button");
@@ -8726,7 +8826,7 @@ describe("ambient watchdog signals", () => {
       scrollTop: {
         get: () => {
           reads++;
-          return 117;
+          return 17;
         },
       },
     });
@@ -8753,7 +8853,7 @@ describe("ambient watchdog signals", () => {
           rect: { top: -6 },
           scrollContainer: {
             top: -34,
-            scrollTop: 117,
+            scrollTop: 17,
             clientHeight: 744,
             scrollHeight: 2000,
           },
@@ -8765,7 +8865,9 @@ describe("ambient watchdog signals", () => {
       );
       const initialReads = reads;
       await settle(beacon);
-      expect(reads).toBe(initialReads);
+      // One read decides whether scrolling reveals the control; the geometry
+      // is not gathered again for a control already reported.
+      expect(reads).toBe(initialReads + 1);
       expect(signalsSent(sent, "occluded_control")).toHaveLength(1);
     } finally {
       scroller.remove();
