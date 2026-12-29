@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Separate stylesheet failures, empty sheets, inactive links and optional root readiness markers in layout diagnostics.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.7.0-beta.71"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Ship offline Beacon checks for Doctor 0.147.0 and later and update the embedded SDK version.",
 					"symbols": [

@@ -76,3 +76,41 @@ test("root changes separate html and body and retain only known state flags", as
     body.hidden = hidden;
   }
 });
+
+test("stylesheet health separates errors from unavailable, empty and opaque sheets", () => {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.dataset.name = "SECRET";
+  document.head.append(link);
+  const context = observeLayoutContext();
+  const health = () => context.read().atReport.stylesheetHealth;
+  try {
+    Object.defineProperty(link, "sheet", { configurable: true, value: null });
+    expect(health().unattached).toBe(1);
+    link.dispatchEvent(new Event("error"));
+    expect(health().failed).toBe(1);
+    Object.defineProperty(link, "sheet", {
+      configurable: true,
+      value: { cssRules: [] },
+    });
+    link.dispatchEvent(new Event("load"));
+    expect(health().failed).toBe(0);
+    expect(health().empty).toBe(1);
+    Object.defineProperty(link, "sheet", {
+      configurable: true,
+      value: {
+        get cssRules() {
+          throw new Error("SECRET");
+        },
+      },
+    });
+    expect(health().opaque).toBe(1);
+    expect(JSON.stringify(context.read())).not.toContain("SECRET");
+    context.close();
+    link.dispatchEvent(new Event("error"));
+    expect(health().failed).toBe(0);
+  } finally {
+    context.close();
+    link.remove();
+  }
+});

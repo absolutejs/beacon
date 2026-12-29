@@ -1,5 +1,47 @@
-/** Bounded structural history. Never reads text, input values, style values or URLs. */
+/** Bounded structural history. Never includes page text, input values, raw CSS or URLs. */
 export const observeLayoutContext = () => {
+  // A failed fetch can still leave an empty sheet in document.styleSheets.
+  // Only a captured error proves failure. Unattached sheets may still load.
+  const failures = new WeakSet<HTMLLinkElement>();
+  const stylesheetHealth = () => {
+    const counts = {
+      failed: 0,
+      unattached: 0,
+      disabled: 0,
+      inactive: 0,
+      opaque: 0,
+      empty: 0,
+      withRules: 0,
+      truncated: false,
+    };
+    const links = document.querySelectorAll<HTMLLinkElement>(
+      'link[rel~="stylesheet" i]',
+    );
+    for (const [index, link] of links.entries()) {
+      if (index >= 32) {
+        counts.truncated = true;
+        break;
+      }
+      if (failures.has(link)) counts.failed++;
+      else if (link.disabled || link.sheet?.disabled) counts.disabled++;
+      else if (
+        link.media &&
+        window.matchMedia &&
+        !window.matchMedia(link.media).matches
+      )
+        counts.inactive++;
+      else if (!link.sheet) counts.unattached++;
+      else {
+        try {
+          if (link.sheet.cssRules.length) counts.withRules++;
+          else counts.empty++;
+        } catch {
+          counts.opaque++;
+        }
+      }
+    }
+    return counts;
+  };
   const startedAt = performance.now();
   const rootState = () => {
     const html = document.documentElement;
@@ -19,9 +61,8 @@ export const observeLayoutContext = () => {
     current: ReturnType<typeof rootState>;
   };
   const snapshot = (reason: string, rootChange?: RootChange) => {
-    const rootFont = Number.parseFloat(
-      getComputedStyle(document.documentElement).fontSize,
-    );
+    const computed = getComputedStyle(document.documentElement);
+    const rootFont = Number.parseFloat(computed.fontSize);
     return {
       at: performance.now(),
       reason,
@@ -32,6 +73,10 @@ export const observeLayoutContext = () => {
       height: window.innerHeight,
       visibility: document.visibilityState,
       stylesheets: document.styleSheets.length,
+      stylesheetHealth: stylesheetHealth(),
+      // Optional application signal. Rule counts alone cannot establish application.
+      stylesheetMarkerPresent:
+        computed.getPropertyValue("--beacon-styles-ready").trim() === "1",
     };
   };
   const entries: ReturnType<typeof snapshot>[] = [];
@@ -45,9 +90,12 @@ export const observeLayoutContext = () => {
   const onLoad = (event: Event) => {
     if (
       event.target instanceof HTMLLinkElement &&
-      event.target.rel === "stylesheet"
-    )
-      record("stylesheet-loaded");
+      event.target.rel.toLowerCase().split(/\s+/).includes("stylesheet")
+    ) {
+      if (event.type === "error") failures.add(event.target);
+      else failures.delete(event.target);
+      record(event.type === "error" ? "stylesheet-error" : "stylesheet-loaded");
+    }
   };
   const rootObserver = new MutationObserver((records) => {
     // Mutation batches can include both nodes. Keep at most six fixed labels,
@@ -98,6 +146,7 @@ export const observeLayoutContext = () => {
   window.addEventListener("resize", onResize);
   document.addEventListener("visibilitychange", onVisibility);
   document.addEventListener("load", onLoad, true);
+  document.addEventListener("error", onLoad, true);
   document.fonts?.addEventListener("loadingdone", onFonts);
   record("observer-start");
   return {
@@ -112,6 +161,7 @@ export const observeLayoutContext = () => {
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("load", onLoad, true);
+      document.removeEventListener("error", onLoad, true);
       document.fonts?.removeEventListener("loadingdone", onFonts);
     },
   };
