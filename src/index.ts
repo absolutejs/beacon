@@ -1,3 +1,4 @@
+import { automatedUserAgent, INDEXER_PRODUCT_TOKEN } from "./automation";
 import { imageEvidence, imageWindow } from "./imageFailures";
 import { cspExtensionScheme } from "./cspExtension";
 import {
@@ -47,7 +48,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.73";
+export const BEACON_SDK_VERSION = "0.7.0-beta.74";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -992,8 +993,6 @@ const FACEBOOK_ANDROID_DETACHED_BRIDGE_MESSAGE =
   "Error invoking postMessage: Java object is gone";
 const FACEBOOK_ANDROID_PERFORMANCE_LOGGER =
   "iabjs://navigation_performance_logger_android";
-const INDEXER_PRODUCT_TOKEN =
-  /(?:^|[\s;(])(?:meta-webindexer|querit-searchbot)(?=[/\s;)]|$)/iu;
 const KNOWN_CRAWLER_USER_AGENT =
   /(?:AdsBot-Google|Googlebot|bingbot|Baiduspider|YandexBot|DuckDuckBot|Applebot|Bytespider|PetalBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|GPTBot|ClaudeBot|PerplexityBot|Google-NotebookLM|BitSightBot|Dataprovider\.com|HubSpot Crawler|meta-external(?:agent|ads))/i;
 const GOOGLE_WEB_RENDERER_SERVICE_WORKER_WRAPPER =
@@ -1356,14 +1355,9 @@ const signalGroupingKey = (
   return `beacon-signal:${signalTags.signal}:${hash}`;
 };
 
-const AUTOMATED_BROWSER_USER_AGENT =
-  /(?:\b(?:adsbot|bingbot|crawler|googlebot|headlesschrome|lighthouse|pagespeed|spider)\b|\b(?:bot|crawl|spider)\/)/iu;
-
 export const isAutomatedBrowser = (): boolean =>
   typeof navigator !== "undefined" &&
-  (navigator.webdriver === true ||
-    INDEXER_PRODUCT_TOKEN.test(navigator.userAgent) ||
-    AUTOMATED_BROWSER_USER_AGENT.test(navigator.userAgent));
+  (navigator.webdriver === true || automatedUserAgent(navigator.userAgent));
 
 // An anchor whose click does something invisible to us (new tab / download /
 // off-site nav) — so "nothing changed on this page" doesn't make it "dead".
@@ -3183,6 +3177,7 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
                   { type: report.type, url: report.url, body: report.body },
                   {
                     delivery: "observer",
+                    webdriver: navigator.webdriver === true,
                     includeUserAgent: true,
                     userAgent: navigator.userAgent,
                   },
