@@ -1874,6 +1874,13 @@ describe("auto-instrumentation", () => {
       true,
     ],
     ["Mozilla/5.0 (compatible; Meta-WebIndexer/2.0)", true],
+    [
+      "Mozilla/5.0 (compatible; Querit-SearchBot/1.0; +https://www.querit.ai)",
+      true,
+    ],
+    ["querit-searchbot", true],
+    ["Mozilla/5.0 Querit-SearchBot-preview/1.0", false],
+    ["Mozilla/5.0 NotQuerit-SearchBot/1.0", false],
     ["Mozilla/5.0 Chrome/145.0.0.0 Safari/537.36", false],
     [
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 [FBAN/FBIOS;FBAV/500.0]",
@@ -1881,7 +1888,7 @@ describe("auto-instrumentation", () => {
     ],
     ["Mozilla/5.0 meta-webindexer-preview/1.0", false],
   ] as const)(
-    "Meta web indexer classification and import reporting for %s",
+    "Indexer classification, image and import reporting for %s",
     async (agent, crawler) => {
       const webdriver = Object.getOwnPropertyDescriptor(navigator, "webdriver");
       Object.defineProperty(navigator, "webdriver", {
@@ -1894,8 +1901,20 @@ describe("auto-instrumentation", () => {
         value: agent,
       });
       try {
-        const { beacon, sent } = make();
+        const { beacon, sent } = make({
+          instrument: {
+            ...ALL_OFF,
+            globalErrors: true,
+            imageFailureGroup: () => "home",
+            resourceErrors: () => "error",
+          },
+        });
         track(beacon);
+        const image = document.createElement("img");
+        image.src = "/assets/logo.png";
+        document.body.append(image);
+        image.dispatchEvent(new Event("error"));
+        image.remove();
         beacon.captureException(
           new TypeError(
             "Failed to fetch dynamically imported module: https://example.test/chunk.js",
@@ -1903,8 +1922,10 @@ describe("auto-instrumentation", () => {
         );
         beacon.captureMessage("Section import failed", "error");
         await beacon.flush();
-        expect(sent.flatMap((batch) => batch.events)).toHaveLength(
-          crawler ? 0 : 2,
+        const events = sent.flatMap((batch) => batch.events);
+        expect(events).toHaveLength(crawler ? 0 : 3);
+        expect(events.some((event) => event.name === "ResourceLoadError")).toBe(
+          !crawler,
         );
         expect(isAutomatedBrowser()).toBe(crawler);
         if (crawler) {

@@ -46,7 +46,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.68";
+export const BEACON_SDK_VERSION = "0.7.0-beta.69";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -991,7 +991,8 @@ const FACEBOOK_ANDROID_DETACHED_BRIDGE_MESSAGE =
   "Error invoking postMessage: Java object is gone";
 const FACEBOOK_ANDROID_PERFORMANCE_LOGGER =
   "iabjs://navigation_performance_logger_android";
-const META_WEB_INDEXER = /(?:^|[\s;(])meta-webindexer(?=[/\s;)]|$)/iu;
+const INDEXER_PRODUCT_TOKEN =
+  /(?:^|[\s;(])(?:meta-webindexer|querit-searchbot)(?=[/\s;)]|$)/iu;
 const KNOWN_CRAWLER_USER_AGENT =
   /(?:AdsBot-Google|Googlebot|bingbot|Baiduspider|YandexBot|DuckDuckBot|Applebot|Bytespider|PetalBot|SemrushBot|AhrefsBot|DotBot|MJ12bot|GPTBot|ClaudeBot|PerplexityBot|Google-NotebookLM|BitSightBot|Dataprovider\.com|HubSpot Crawler|meta-external(?:agent|ads))/i;
 const GOOGLE_WEB_RENDERER_SERVICE_WORKER_WRAPPER =
@@ -1046,7 +1047,7 @@ export const isKnownBeaconNoise = (
   event: Pick<BeaconEvent, "message" | "name" | "stack" | "tags">,
   userAgent = browserUserAgent(),
 ): boolean =>
-  META_WEB_INDEXER.test(userAgent) ||
+  INDEXER_PRODUCT_TOKEN.test(userAgent) ||
   KNOWN_CRAWLER_USER_AGENT.test(userAgent) ||
   (event.name === "UnhandledRejection" &&
     CEF_SHARP_REJECTION.test(event.message)) ||
@@ -1360,7 +1361,7 @@ const AUTOMATED_BROWSER_USER_AGENT =
 export const isAutomatedBrowser = (): boolean =>
   typeof navigator !== "undefined" &&
   (navigator.webdriver === true ||
-    META_WEB_INDEXER.test(navigator.userAgent) ||
+    INDEXER_PRODUCT_TOKEN.test(navigator.userAgent) ||
     AUTOMATED_BROWSER_USER_AGENT.test(navigator.userAgent));
 
 // An anchor whose click does something invisible to us (new tab / download /
