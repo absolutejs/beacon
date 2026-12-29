@@ -1,3 +1,4 @@
+import { automatedUserAgent } from "./automation";
 /** Convert browser Reporting API deliveries into the normal Beacon envelope. */
 import { identityDigest } from "./identity";
 import { cspExtensionScheme } from "./cspExtension";
@@ -6,6 +7,8 @@ import type { BeaconEvent } from "./index";
 
 export type BrowserReportContext = {
   receivedAt?: number;
+  /** WebDriver evidence from the observing page only. */
+  webdriver?: boolean;
   delivery?: "reporting-api" | "observer";
   /** Opt in to bounded browser identification; never infer a user identity. */
   includeUserAgent?: boolean;
@@ -468,6 +471,11 @@ export const browserReportEvent = (
     name: crash ? "BrowserCrash" : "BrowserReport",
     tags: {
       reportIdentity: identity,
+      ...(type === "deprecation" &&
+      context.delivery === "observer" &&
+      context.webdriver === true
+        ? { reportAutomation: "webdriver" }
+        : {}),
       ...(safeSourceFile === undefined ? {} : { sourceFile: safeSourceFile }),
       ...(typeof body.lineNumber === "number" &&
       Number.isInteger(body.lineNumber) &&
@@ -515,4 +523,49 @@ export const browserReportEvent = (
   return group
     ? { ...event, ...group, tags: { ...event.tags, ...group.tags } }
     : event;
+};
+
+/** Opt-in grouping for unassigned automated deprecations only. Apply after
+ * document correlation on both channels. Keep custom groups, attributed code
+ * and ambiguous reports actionable. User agents are diagnostic hints only. */
+export const automatedDeprecationGroup = (
+  tags: Record<string, unknown>,
+  groupingKey: unknown,
+  id?: unknown,
+) => {
+  const feature = tags.reportIdentity;
+  if (
+    tags.signal !== BEACON_SIGNAL.BROWSER_REPORT ||
+    tags.reportType !== "deprecation" ||
+    typeof feature !== "string" ||
+    !/^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u.test(feature) ||
+    feature === "unknown" ||
+    feature === "deprecation" ||
+    groupingKey !== "browser-report:deprecation:" + feature ||
+    tags.reportSource !== "unavailable" ||
+    tags.sourceFile ||
+    tags.sourceOrigin
+  )
+    return;
+  const webdriver =
+    tags.reportDelivery === "observer" && tags.reportAutomation === "webdriver";
+  const agent = tags.userAgent;
+  if (
+    !webdriver &&
+    ((tags.userAgentSource !== "observer" &&
+      tags.userAgentSource !== "report") ||
+      typeof agent !== "string" ||
+      !automatedUserAgent(agent.slice(0, 512)))
+  )
+    return;
+  return {
+    groupingKey: "browser-automation:deprecation:" + feature,
+    message: "Automated browser — deprecation " + feature,
+    // Keep cross-channel deduplication within the automation group without
+    // consuming the id of a warning lacking evidence of automation.
+    ...(typeof id === "string" && /^br-[a-f0-9]{32}-[a-f0-9]{16}$/u.test(id)
+      ? { id: "ba-" + id.slice(3) }
+      : {}),
+    tags: { reportAutomation: webdriver ? "webdriver" : "user-agent" },
+  };
 };
