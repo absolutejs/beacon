@@ -2,6 +2,7 @@ import { imageEvidence, imageWindow } from "./imageFailures";
 import { cspExtensionScheme } from "./cspExtension";
 import {
   browserReportEvent,
+  liveCspDocumentTags,
   cspDestinationGroup,
   cspReportExtra,
 } from "./reporting";
@@ -46,7 +47,7 @@ export type BeaconLevel = "fatal" | "error" | "warning" | "info";
 export const BEACON_TRACE_HEADER = "x-absolute-trace-id";
 
 /** Beacon package version retained with every captured event. */
-export const BEACON_SDK_VERSION = "0.7.0-beta.72";
+export const BEACON_SDK_VERSION = "0.7.0-beta.73";
 
 /** Arbitrary event tags, with Beacon's reserved `signal` tag type-checked. */
 export type BeaconTags = Record<string, string> & {
@@ -3066,11 +3067,13 @@ export const createBeacon = (options: BeaconOptions): Beacon => {
           directive,
           disposition: violation.disposition,
           signal: BEACON_SIGNAL.CSP_VIOLATION,
-          ...(inlineStyle
-            ? { url: pagePath, reportSource: sourceKind }
-            : extension
-              ? { reportSource: "extension" }
-              : {}),
+          ...liveCspDocumentTags(),
+          reportSource: sourceKind,
+          reportDelivery: "live",
+          ...(inlineStyle ? { url: pagePath } : {}),
+          ...(violation.columnNumber > 0
+            ? { sourceColumn: String(violation.columnNumber) }
+            : {}),
           ...(sourceFile ? { sourceFile } : {}),
           ...(violation.lineNumber > 0
             ? { sourceLine: String(violation.lineNumber) }

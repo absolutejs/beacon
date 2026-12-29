@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Distinguish CSP report volume from represented page loads without discarding live or native diagnostics.",
+					"symbols": [
+						"createBeacon",
+						"BEACON_SDK_VERSION"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.7.0-beta.73"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Check Beacon capture, release probes, browser configuration and outbox delivery with Doctor.",
 					"symbols": [

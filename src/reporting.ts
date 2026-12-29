@@ -305,6 +305,39 @@ const navigationDocument = () => {
   }
 };
 
+/** Count represented page loads separately from deliveries. Never assign an
+ * event id here: distinct blocks and live/native diagnostics must survive. */
+export const cspDocumentTags = (
+  documentId?: string | null,
+): Record<string, string> =>
+  validDocument(documentId)
+    ? { cspDocument: identityDigest("csp:" + documentId) }
+    : {};
+
+export const liveCspDocumentTags = () => cspDocumentTags(navigationDocument());
+
+/** Applies only to the supplied sample, not all occurrences or unique users. */
+export const summarizeCspReports = (
+  events: readonly { tags?: Record<string, unknown> | null }[],
+) => {
+  const documents = new Set<string>();
+  let reports = 0;
+  let unattributed = 0;
+  for (const { tags } of events) {
+    if (
+      tags?.signal !== BEACON_SIGNAL.CSP_VIOLATION &&
+      tags?.reportType !== "csp-violation"
+    )
+      continue;
+    reports++;
+    const key = tags.cspDocument;
+    if (typeof key === "string" && /^[a-f0-9]{16}$/u.test(key))
+      documents.add(key);
+    else unattributed++;
+  }
+  return { reports, pageLoads: documents.size, unattributed };
+};
+
 /** One deprecation per document, location and feature, as in the observer.
  * Apply on native ingress with the br parameter from the reporting endpoint.
  * Without positive document and source coordinates, retain both deliveries. */
@@ -472,6 +505,8 @@ export const browserReportEvent = (
   if (type === "deprecation" && context.delivery === "observer")
     return correlateBrowserDeprecation(event, navigationDocument());
   if (type !== "csp-violation" || !event.tags) return event;
+  if (context.delivery === "observer")
+    Object.assign(event.tags, liveCspDocumentTags());
   const group = cspDestinationGroup(
     { ...event.tags, disposition: body.disposition },
     event.groupingKey,
